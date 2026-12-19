@@ -30,23 +30,29 @@ widgets use each feature.
      - Weekly sunburst
      - Weekly donut chart and line graph
      - Daily donut chart and line graph
+     - Data monitor
    * - VAR_CT
      - Yes
      - Yes
      - Yes
+     - No
    * - VAR_GW
      - Yes
+     - No
      - No
      - No
    * - VAR_SL
      - Yes
      - Yes
      - Yes
+     - No
    * - VAR_DOW
      - Yes
      - Yes
      - No
+     - No
    * - VAR_ST
+     - Yes
      - Yes
      - Yes
      - Yes
@@ -54,13 +60,16 @@ widgets use each feature.
      - Yes
      - No
      - No
+     - No
    * - VAR_DT
      - Yes
      - No
      - No
+     - No
 
 The daily alert tab also has a donut chart and a line graph of the total
-anomalies versus normal. This is not one of the seven features.
+for the day, broken down into normal and anomaly. This is not one of the
+seven features.
 
 Weekly Alerts Tab
 =================
@@ -131,12 +140,12 @@ Four donut charts:
 - VAR_ST
 - VAR_CT
 - VAR_SL
-- Total anomalies versus normal
+- Total for the day, broken down into normal and anomaly
 
 Each of the first three charts shows how the anomalies of the date are
 divided among the values of its feature. The fourth chart shows the
-total anomalies of the date versus normal. There is no VAR_DOW chart,
-because a single date has only one value of VAR_DOW.
+total for the date, broken down into normal and anomaly. It takes the
+place of the VAR_DOW chart of the weekly alerts tab.
 
 Daily Year-to-Date Line Graphs
 ------------------------------
@@ -146,7 +155,7 @@ Four line graphs, one for each donut chart:
 - VAR_ST
 - VAR_CT
 - VAR_SL
-- Total anomalies versus normal
+- Total for the day, broken down into normal and anomaly
 
 Each line graph gives the year-to-date values for its donut chart, from
 January 1 of the year of the date through the date. The values are
@@ -161,7 +170,8 @@ listed by date.
 Data Monitor Tab
 ================
 
-The tab gives information about the sources that provide the data.
+The tab gives information about the sources that provide the data. The
+information is by number of files ingested and by VAR_ST.
 
 Interaction
 ===========
