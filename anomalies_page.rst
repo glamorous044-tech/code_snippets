@@ -186,3 +186,19 @@ All charts are Plotly charts and provide the standard Plotly features:
 - Dragging on a line graph zooms in. Double-clicking the graph resets
   the axes.
 - The mode bar gives zoom, pan, reset and download-as-image controls.
+
+Donut Chart Mouseover
+---------------------
+
+Hovering over a segment of a donut chart shows four values, in this
+order:
+
+#. The ratio of anomalies.
+#. The percent of anomalies for the category in all data.
+#. The percentage of the total anomalies.
+#. The percent of the parent, where relevant.
+
+.. figure:: images/Donut_mo.png
+   :alt: Mouseover values of a donut chart
+
+   The mouseover values of a donut chart.
