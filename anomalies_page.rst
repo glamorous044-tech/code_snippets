@@ -108,7 +108,7 @@ Four donut charts, one for each of these features:
 Each donut chart shows the anomalies per week, divided among the values
 of its feature.
 
-.. figure:: ../images/donut2.png
+.. figure:: /images/donut2.png
    :alt: An example donut chart
 
    An example donut chart.
@@ -203,7 +203,7 @@ order:
 #. The percentage of the total anomalies.
 #. The percent of the parent, where relevant.
 
-.. figure:: ../images/donut_mo.png
+.. figure:: /images/donut_mo.png
    :alt: Mouseover values of a donut chart
 
    The mouseover values of a donut chart.
