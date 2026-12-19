@@ -198,7 +198,7 @@ order:
 #. The percentage of the total anomalies.
 #. The percent of the parent, where relevant.
 
-.. figure:: images/donut_mo.png
+.. figure:: ../images/donut_mo.png
    :alt: Mouseover values of a donut chart
 
    The mouseover values of a donut chart.
