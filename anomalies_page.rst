@@ -95,6 +95,25 @@ chart".
   innermost ring, and each following feature is the next ring out.
 - Each segment is sized by its number of anomalies.
 
+The features are chosen in a multiple select.
+
+.. figure:: /images/donut_select1.png
+   :alt: The multiple select of the sunburst builder
+
+   The multiple select for choosing the features.
+
+.. figure:: /images/donut_display1.png
+   :alt: A freshly loaded sunburst chart
+
+   An example of a freshly loaded chart.
+
+Clicking a leaf expands that part of the chart.
+
+.. figure:: /images/donut_zoom1.png
+   :alt: A sunburst chart expanded after a click on a leaf
+
+   The chart expanded after a click on a leaf.
+
 Weekly Donut Charts
 -------------------
 
