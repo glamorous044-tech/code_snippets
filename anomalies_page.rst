@@ -5,16 +5,16 @@ Anomalies Page
 Overview
 ========
 
-The page shows the anomalies detected from the start of data collection
-through the current day.
+The page reports the anomalies detected in the collected data. It has
+four tabs:
 
-The page has three widgets:
-
-#. `Sunburst Builder`_ -- a modal for building a sunburst chart from the
-   features, in an order chosen by the user.
-#. `Donut Charts`_ -- anomalies broken down by a single feature.
-#. `Year-to-Date Line Graphs`_ -- the year-to-date values for each donut
-   chart.
+#. `Weekly Alerts Tab`_ -- the anomalies detected from the start of data
+   collection through the current day, aggregated by week.
+#. `Daily Alerts Tab`_ -- the anomalies for a specific date, with the
+   year-to-date values through that date.
+#. `Email Alert Archive Tab`_ -- the archive of the daily email alerts.
+#. `Sources Tab`_ -- information about the sources that provide the
+   data.
 
 Features
 ========
@@ -58,8 +58,18 @@ widgets use each feature.
      - No
      - No
 
-Widgets
-=======
+The sunburst is on the weekly alerts tab only. The donut charts and the
+line graphs are on both the weekly alerts tab and the daily alerts tab.
+
+Weekly Alerts Tab
+=================
+
+The tab shows the anomalies detected from the start of data collection
+through the current day. The daily values are aggregated into weekly
+values, so the charts are by the week.
+
+The tab has three widgets: the sunburst builder, the donut charts and
+the year-to-date line graphs.
 
 Sunburst Builder
 ----------------
@@ -75,8 +85,8 @@ chart".
   innermost ring, and each following feature is the next ring out.
 - Each segment is sized by its number of anomalies.
 
-Donut Charts
-------------
+Weekly Donut Charts
+-------------------
 
 Four donut charts, one for each of these features:
 
@@ -86,11 +96,11 @@ Four donut charts, one for each of these features:
 - VAR_DOW
 
 Each donut chart shows how the anomalies are divided among the values of
-its feature. The charts cover the full period of the page, from the
-start of data collection through the current day.
+its feature. The charts cover the full period of the tab, from the start
+of data collection through the current day.
 
-Year-to-Date Line Graphs
-------------------------
+Weekly Year-to-Date Line Graphs
+-------------------------------
 
 Four line graphs, one for each donut chart:
 
@@ -101,7 +111,39 @@ Four line graphs, one for each donut chart:
 
 Each line graph gives the year-to-date values for its donut chart, from
 the first day of the current year through the current day. The values
-are daily. A graph has one line for each value of its feature.
+are weekly. A graph has one line for each value of its feature.
+
+Daily Alerts Tab
+================
+
+The tab shows the anomalies for a specific date and the year-to-date
+values through that date. It has no sunburst builder.
+
+The tab has two widgets: the donut charts and the year-to-date line
+graphs.
+
+Daily Donut Charts
+------------------
+
+The same four donut charts as on the weekly alerts tab. The charts cover
+the anomalies of the specific date.
+
+Daily Year-to-Date Line Graphs
+------------------------------
+
+The same four line graphs as on the weekly alerts tab. Each line graph
+gives the year-to-date values for its donut chart, from the first day of
+the year through the specific date. The values are daily.
+
+Email Alert Archive Tab
+=======================
+
+The tab holds the archive of the daily email alerts.
+
+Sources Tab
+===========
+
+The tab gives information about the sources that provide the data.
 
 Interaction
 ===========
