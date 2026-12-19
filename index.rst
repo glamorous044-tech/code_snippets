@@ -7,3 +7,4 @@ Documentation
    :caption: Contents
 
    anomalies_page
+   search_page
