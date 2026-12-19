@@ -6,14 +6,15 @@ Overview
 ========
 
 The page reports the anomalies detected in the collected data. It has
-four tabs:
+four tabs, in this order:
 
 #. `Weekly Alerts Tab`_ -- the anomalies detected from the start of data
    collection through the current day, aggregated by week.
-#. `Daily Alerts Tab`_ -- the anomalies for a specific date, with the
+#. `Daily Alert Tab`_ -- the anomalies for a specific date, with the
    year-to-date values through that date.
-#. `Email Alert Archive Tab`_ -- the archive of the daily email alerts.
-#. `Sources Tab`_ -- information about the sources that provide the
+#. `Email Archive Tab`_ -- the archive of the daily email alerts, by
+   date.
+#. `Data Monitor Tab`_ -- information about the sources that provide the
    data.
 
 Features
@@ -26,9 +27,9 @@ widgets use each feature.
    :header-rows: 1
 
    * - Feature
-     - Sunburst
-     - Donut chart
-     - Line graph
+     - Weekly sunburst
+     - Weekly donut chart and line graph
+     - Daily donut chart and line graph
    * - VAR_CT
      - Yes
      - Yes
@@ -44,7 +45,7 @@ widgets use each feature.
    * - VAR_DOW
      - Yes
      - Yes
-     - Yes
+     - No
    * - VAR_ST
      - Yes
      - Yes
@@ -58,8 +59,8 @@ widgets use each feature.
      - No
      - No
 
-The sunburst is on the weekly alerts tab only. The donut charts and the
-line graphs are on both the weekly alerts tab and the daily alerts tab.
+The daily alert tab also has a donut chart and a line graph of the total
+anomalies versus normal. This is not one of the seven features.
 
 Weekly Alerts Tab
 =================
@@ -95,9 +96,8 @@ Four donut charts, one for each of these features:
 - VAR_SL
 - VAR_DOW
 
-Each donut chart shows how the anomalies are divided among the values of
-its feature. The charts cover the full period of the tab, from the start
-of data collection through the current day.
+Each donut chart shows the anomalies per week, divided among the values
+of its feature.
 
 Weekly Year-to-Date Line Graphs
 -------------------------------
@@ -113,35 +113,53 @@ Each line graph gives the year-to-date values for its donut chart, from
 the first day of the current year through the current day. The values
 are weekly. A graph has one line for each value of its feature.
 
-Daily Alerts Tab
-================
+Daily Alert Tab
+===============
 
 The tab shows the anomalies for a specific date and the year-to-date
-values through that date. It has no sunburst builder.
+values through that date. The user enters the date in the form
+yyyy-mm-dd.
 
 The tab has two widgets: the donut charts and the year-to-date line
-graphs.
+graphs. It has no sunburst builder.
 
 Daily Donut Charts
 ------------------
 
-The same four donut charts as on the weekly alerts tab. The charts cover
-the anomalies of the specific date.
+Four donut charts:
+
+- VAR_ST
+- VAR_CT
+- VAR_SL
+- Total anomalies versus normal
+
+Each of the first three charts shows how the anomalies of the date are
+divided among the values of its feature. The fourth chart shows the
+total anomalies of the date versus normal. There is no VAR_DOW chart,
+because a single date has only one value of VAR_DOW.
 
 Daily Year-to-Date Line Graphs
 ------------------------------
 
-The same four line graphs as on the weekly alerts tab. Each line graph
-gives the year-to-date values for its donut chart, from the first day of
-the year through the specific date. The values are daily.
+Four line graphs, one for each donut chart:
 
-Email Alert Archive Tab
-=======================
+- VAR_ST
+- VAR_CT
+- VAR_SL
+- Total anomalies versus normal
 
-The tab holds the archive of the daily email alerts.
+Each line graph gives the year-to-date values for its donut chart, from
+January 1 of the year of the date through the date. The values are
+daily. A graph has one line for each segment of its donut chart.
 
-Sources Tab
-===========
+Email Archive Tab
+=================
+
+The tab holds the archive of the daily email alerts. The alerts are
+listed by date.
+
+Data Monitor Tab
+================
 
 The tab gives information about the sources that provide the data.
 
