@@ -207,3 +207,15 @@ order:
    :alt: Mouseover values of a donut chart
 
    The mouseover values of a donut chart.
+
+Donut Chart Click
+-----------------
+
+Clicking a segment that has subcategories makes that segment the center
+of the chart and shows its subcategories. Clicking the center moves back
+up one level.
+
+.. figure:: /images/donut_click.png
+   :alt: A donut chart after a click on a segment with subcategories
+
+   A donut chart after a click on a segment that has subcategories.
