@@ -108,6 +108,11 @@ Four donut charts, one for each of these features:
 Each donut chart shows the anomalies per week, divided among the values
 of its feature.
 
+.. figure:: ../images/donut2.png
+   :alt: An example donut chart
+
+   An example donut chart.
+
 Weekly Year-to-Date Line Graphs
 -------------------------------
 
