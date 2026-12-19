@@ -13,7 +13,8 @@ Search Criteria
 
 The user can search by:
 
-- Dates, selected from a calendar
+- Dates, selected from a calendar. The user can select a date range or
+  individual dates.
 - VAR_PN
 - VAR_ST
 - VAR_SL
@@ -26,3 +27,8 @@ The user can filter by:
 - Anomalous
 - VAR_N
 - VAR_CT
+
+Results
+=======
+
+For now, the results show the data that matches the search.
