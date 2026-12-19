@@ -65,7 +65,7 @@ Sunburst Builder
 ----------------
 
 A modal in which the user builds a sunburst chart of the anomalies. The
-modal is opened with the button labelled "interactive detailed donut
+modal is opened with the button labeled "interactive detailed donut
 chart".
 
 - The user selects any of the seven features: VAR_CT, VAR_GW, VAR_SL,
@@ -111,8 +111,8 @@ All charts are Plotly charts and provide the standard Plotly features:
 - Hovering over a segment or a point shows its values.
 - Clicking a legend entry hides or shows that entry. Double-clicking a
   legend entry shows that entry alone.
-- Clicking a sunburst segment makes it the centre of the chart. Clicking
-  the centre moves back up one level.
+- Clicking a sunburst segment makes it the center of the chart. Clicking
+  the center moves back up one level.
 - Dragging on a line graph zooms in. Double-clicking the graph resets
   the axes.
 - The mode bar gives zoom, pan, reset and download-as-image controls.
