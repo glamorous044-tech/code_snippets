@@ -64,7 +64,9 @@ Widgets
 Sunburst Builder
 ----------------
 
-A modal in which the user builds a sunburst chart of the anomalies.
+A modal in which the user builds a sunburst chart of the anomalies. The
+modal is opened with the button labelled "interactive detailed donut
+chart".
 
 - The user selects any of the seven features: VAR_CT, VAR_GW, VAR_SL,
   VAR_DOW, VAR_ST, VAR_PN and VAR_DT.
@@ -98,5 +100,19 @@ Four line graphs, one for each donut chart:
 - VAR_DOW
 
 Each line graph gives the year-to-date values for its donut chart, from
-the first day of the current year through the current day. A graph has
-one line for each value of its feature.
+the first day of the current year through the current day. The values
+are daily. A graph has one line for each value of its feature.
+
+Interaction
+===========
+
+All charts are Plotly charts and provide the standard Plotly features:
+
+- Hovering over a segment or a point shows its values.
+- Clicking a legend entry hides or shows that entry. Double-clicking a
+  legend entry shows that entry alone.
+- Clicking a sunburst segment makes it the centre of the chart. Clicking
+  the centre moves back up one level.
+- Dragging on a line graph zooms in. Double-clicking the graph resets
+  the axes.
+- The mode bar gives zoom, pan, reset and download-as-image controls.
