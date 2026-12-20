@@ -7,11 +7,11 @@ uncompressed copy is written to disk or held in memory. POSIX only.
 """
 
 import contextlib
-import logging
 import os
 import pickle
 import signal
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -22,8 +22,6 @@ XZ_TEST_COMMAND = ["xz", "--test"]
 XZ_ACCEPTED_EXIT_STATUSES = (0, -signal.SIGPIPE)
 DEFAULT_SAVE_DIR = "."
 DEFAULT_LOAD_DIR = "."
-
-LOGGER = logging.getLogger(__name__)
 
 
 class XzCommandError(RuntimeError):
@@ -229,9 +227,11 @@ def load_obj(file_name, load_dir=None):
     """Load an object from an xz-compressed pickle file, skipping a damaged file.
 
     The file on disk is never changed, so any number of readers can use
-    it at once. A damaged file does not stop the caller: it is recorded
-    with a warning in the log and None is returned, so a run over many
-    files keeps going. A file is damaged when xz cannot decompress it,
+    it at once. A damaged file does not stop the caller: it is reported
+    with one line on standard error and None is returned, so a run over
+    many files keeps going. The report is a plain print and not a logging
+    call, so it does not depend on how logging is set up in the calling
+    code. A file is damaged when xz cannot decompress it,
     for example because it was cut short, or when the decompressed data
     is not exactly one pickled object. A missing file is not treated as
     damaged and raises, because skipping it would hide a wrong directory
@@ -256,5 +256,5 @@ def load_obj(file_name, load_dir=None):
     try:
         return _load_obj_strictly(source_path)
     except DAMAGED_FILE_ERRORS as error:
-        LOGGER.warning("Skipped damaged file %s: %s", source_path, error)
+        print(f"Skipped damaged file {source_path}: {error}", file=sys.stderr)
         return None
