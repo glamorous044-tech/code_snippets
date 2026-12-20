@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import compressed_pickle
-from compressed_pickle import XzCommandError, load_obj, save_obj
+from compressed_pickle import XzCommandError, check_objs, load_obj, save_obj
 
 SAMPLE_FILE_NAME = "sample.pkl.xz"
 
@@ -309,3 +309,68 @@ def test_simultaneous_savers_of_different_objects_do_not_interfere(tmp_path):
     for sample in samples:
         assert load_obj(sample.filename, str(tmp_path)) == sample
     assert list_temp_files(tmp_path) == []
+
+
+def write_check_fixtures(directory):
+    """Write one file of each damage kind and return the complete bytes of the intact file."""
+    save_obj(build_sample("a", row_count=200000, filename="intact.pkl.xz"), str(directory))
+    complete_bytes = (directory / "intact.pkl.xz").read_bytes()
+    (directory / "xz_cut.pkl.xz").write_bytes(complete_bytes[: len(complete_bytes) // 2])
+    one_pickle = pickle.dumps(build_sample("a"))
+    (directory / "pickle_cut.pkl.xz").write_bytes(lzma.compress(one_pickle[: len(one_pickle) // 2]))
+    (directory / "doubled.pkl.xz").write_bytes(lzma.compress(one_pickle + one_pickle))
+    return complete_bytes
+
+
+def test_check_sorts_files_into_categories_by_the_layer_that_failed(tmp_path):
+    write_check_fixtures(tmp_path)
+    file_names = ["intact.pkl.xz", "xz_cut.pkl.xz", "pickle_cut.pkl.xz", "doubled.pkl.xz", "absent.pkl.xz"]
+    results = check_objs(file_names, str(tmp_path))
+    assert results["intact"] == ["intact.pkl.xz"]
+    assert results["xz_damaged"] == ["xz_cut.pkl.xz"]
+    assert results["pickle_damaged"] == ["pickle_cut.pkl.xz", "doubled.pkl.xz"]
+    assert results["missing"] == ["absent.pkl.xz"]
+    assert results["other"] == []
+
+
+def test_check_puts_a_file_whose_class_cannot_be_found_in_other(tmp_path, monkeypatch):
+    save_obj(build_sample("a"), str(tmp_path))
+    monkeypatch.delattr(sys.modules[__name__], "NamedSample")
+    results = check_objs([SAMPLE_FILE_NAME], str(tmp_path))
+    assert results["other"] == [SAMPLE_FILE_NAME]
+    assert results["intact"] == []
+
+
+def test_check_prints_each_damaged_file_with_its_reason_and_the_counts(tmp_path, capsys):
+    write_check_fixtures(tmp_path)
+    check_objs(["intact.pkl.xz", "xz_cut.pkl.xz", "pickle_cut.pkl.xz"], str(tmp_path))
+    printed = capsys.readouterr().out
+    assert "xz_damaged: xz_cut.pkl.xz: " in printed
+    assert "Unexpected end of input" in printed
+    assert "pickle_damaged: pickle_cut.pkl.xz: " in printed
+    assert printed.splitlines()[-5:] == ["intact: 1", "missing: 0", "xz_damaged: 1", "pickle_damaged: 1", "other: 0"]
+
+
+def test_check_of_an_empty_list_returns_every_category_empty(tmp_path):
+    results = check_objs([], str(tmp_path))
+    assert results == {"intact": [], "missing": [], "xz_damaged": [], "pickle_damaged": [], "other": []}
+
+
+def test_check_changes_no_file(tmp_path):
+    write_check_fixtures(tmp_path)
+    file_names = sorted(path.name for path in tmp_path.iterdir())
+    bytes_before = {name: (tmp_path / name).read_bytes() for name in file_names}
+    check_objs(file_names, str(tmp_path))
+    assert sorted(path.name for path in tmp_path.iterdir()) == file_names
+    assert {name: (tmp_path / name).read_bytes() for name in file_names} == bytes_before
+
+
+def test_check_uses_the_default_load_directory_when_none_is_given(tmp_path, monkeypatch):
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_LOAD_DIR", str(tmp_path))
+    save_obj(build_sample("a"), str(tmp_path))
+    assert check_objs([SAMPLE_FILE_NAME])["intact"] == [SAMPLE_FILE_NAME]
+
+
+def test_check_rejects_a_single_string_instead_of_a_list(tmp_path):
+    with pytest.raises(TypeError, match="list of names"):
+        check_objs(SAMPLE_FILE_NAME, str(tmp_path))

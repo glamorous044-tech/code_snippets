@@ -22,6 +22,7 @@ XZ_TEST_COMMAND = ["xz", "--test"]
 XZ_ACCEPTED_EXIT_STATUSES = (0, -signal.SIGPIPE)
 DEFAULT_SAVE_DIR = "."
 DEFAULT_LOAD_DIR = "."
+CHECK_CATEGORIES = ("intact", "missing", "xz_damaged", "pickle_damaged", "other")
 
 
 class XzCommandError(RuntimeError):
@@ -182,6 +183,39 @@ def _load_obj_strictly(source_path):
     return obj
 
 
+def _classify_file(source_path):
+    """Load one file and sort it into a check category.
+
+    The file is loaded the same way load_obj loads it, so the category
+    says what load_obj would meet. The loaded object is discarded. The
+    categories are split by the layer that failed, because that says how
+    the file was damaged: "xz_damaged" means xz could not decompress the
+    file, for example because xz was stopped before it finished writing
+    it, and "pickle_damaged" means xz decompressed it but the data is not
+    exactly one complete pickled object, for example because the pickle
+    was compressed before it was fully written. "other" covers errors
+    that are not a fault of the file, such as a class that cannot be
+    imported.
+
+    Args:
+        source_path (pathlib.Path): Compressed file to check.
+    Returns:
+        tuple: The category (str) and the reason (str). The reason is
+            empty for an intact file.
+    """
+    if not source_path.is_file():
+        return "missing", "no such file"
+    try:
+        _load_obj_strictly(source_path)
+    except XzCommandError as error:
+        return "xz_damaged", str(error)
+    except (EOFError, pickle.UnpicklingError) as error:
+        return "pickle_damaged", f"{type(error).__name__}: {error}"
+    except Exception as error:  # Deliberately broad: unpickling runs code from the object's classes.
+        return "other", f"{type(error).__name__}: {error}"
+    return "intact", ""
+
+
 def save_obj(obj, save_dir=None):
     """Pickle an object and save it as an xz-compressed file named by the object.
 
@@ -266,3 +300,38 @@ def load_obj(file_name, load_dir=None):
     except Exception as error:  # Deliberately broad: see the docstring.
         print(f"Could not load {source_path}: {type(error).__name__}: {error}", file=sys.stderr)
         return None
+
+
+def check_objs(file_names, load_dir=None):
+    """Load every file in a list and report which are intact and which are damaged.
+
+    Each file is loaded in turn and sorted into one of the categories in
+    CHECK_CATEGORIES. No file is changed or removed. One line is printed
+    for every file that is not intact, as it is found, so a long check
+    shows progress, and the count of each category is printed at the
+    end. The files are loaded one at a time, so memory use is that of
+    the largest object.
+
+    Args:
+        file_names (list): Names of the compressed files to check.
+        load_dir (str, optional): Directory that holds the files.
+            DEFAULT_LOAD_DIR is used when it is None.
+    Returns:
+        dict: The file names of each category, keyed by category name.
+            Every category is present, with an empty list if no file
+            fell into it.
+    Raises:
+        TypeError: If file_names is one string instead of a list of names.
+    """
+    if isinstance(file_names, str):
+        raise TypeError(f"file_names must be a list of names, not the single string {file_names!r}")
+    directory = _resolve_directory(load_dir, DEFAULT_LOAD_DIR)
+    results = {category: [] for category in CHECK_CATEGORIES}
+    for file_name in file_names:
+        category, reason = _classify_file(directory / file_name)
+        results[category].append(file_name)
+        if category != "intact":
+            print(f"{category}: {file_name}: {reason}")
+    for category in CHECK_CATEGORIES:
+        print(f"{category}: {len(results[category])}")
+    return results
