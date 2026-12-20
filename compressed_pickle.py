@@ -14,21 +14,18 @@ import subprocess
 import tempfile
 import uuid
 from pathlib import Path
-from typing import IO, List, Optional, Tuple
 
-XZ_COMPRESS_COMMAND: List[str] = ["xz", "--compress", "--stdout", "--threads=0"]
-XZ_DECOMPRESS_COMMAND: List[str] = ["xz", "--decompress", "--stdout"]
-XZ_ACCEPTED_EXIT_STATUSES: Tuple[int, int] = (0, -signal.SIGPIPE)
-DEFAULT_DIRECTORY_PATH: str = "."
-
-XzProcess = subprocess.Popen
+XZ_COMPRESS_COMMAND = ["xz", "--compress", "--stdout", "--threads=0"]
+XZ_DECOMPRESS_COMMAND = ["xz", "--decompress", "--stdout"]
+XZ_ACCEPTED_EXIT_STATUSES = (0, -signal.SIGPIPE)
+DEFAULT_DIRECTORY_PATH = "."
 
 
 class XzCommandError(RuntimeError):
     """The xz command exited with an error while writing or reading a file."""
 
 
-def _resolve_directory(directory_path: Optional[str]) -> Path:
+def _resolve_directory(directory_path):
     """Return the given directory, or the default directory when none is given.
 
     The default is looked up on every call and is not bound in the
@@ -36,14 +33,14 @@ def _resolve_directory(directory_path: Optional[str]) -> Path:
     takes effect.
 
     Args:
-        directory_path: Directory given by the caller, or None.
+        directory_path (str, optional): Directory given by the caller, or None.
     Returns:
-        The directory to use.
+        pathlib.Path: The directory to use.
     """
     return Path(DEFAULT_DIRECTORY_PATH if directory_path is None else directory_path)
 
 
-def _get_file_name(obj: object) -> str:
+def _get_file_name(obj):
     """Return the file name of an object, taken from its filename attribute.
 
     An object without a usable filename is rejected rather than given a
@@ -51,9 +48,9 @@ def _get_file_name(obj: object) -> str:
     would overwrite each other silently.
 
     Args:
-        obj: Object to name a file for.
+        obj (object): Object to name a file for.
     Returns:
-        The file name, exactly as the attribute gives it.
+        str: The file name, exactly as the attribute gives it.
     Raises:
         ValueError: If the attribute is missing, is not a string or is empty.
     """
@@ -63,7 +60,7 @@ def _get_file_name(obj: object) -> str:
     return file_name
 
 
-def _raise_if_xz_failed(xz_process: XzProcess, error_file: IO[bytes], path: Path, cause: Optional[Exception]) -> None:
+def _raise_if_xz_failed(xz_process, error_file, path, cause):
     """Raise XzCommandError with xz's own message when xz exited with an error.
 
     A status of minus SIGPIPE is accepted along with zero. It means xz was
@@ -71,10 +68,10 @@ def _raise_if_xz_failed(xz_process: XzProcess, error_file: IO[bytes], path: Path
     the pickle error is the real cause and must not be masked.
 
     Args:
-        xz_process: Finished xz process.
-        error_file: File that received xz's standard error.
-        path: File xz was writing or reading, named in the message.
-        cause: Earlier exception that the xz failure explains, or None.
+        xz_process (subprocess.Popen): Finished xz process.
+        error_file (file object): Binary file that received xz's standard error.
+        path (pathlib.Path): File xz was writing or reading, named in the message.
+        cause (Exception, optional): Earlier exception that the xz failure explains, or None.
     Raises:
         XzCommandError: If xz exited with any other status.
     """
@@ -85,7 +82,7 @@ def _raise_if_xz_failed(xz_process: XzProcess, error_file: IO[bytes], path: Path
     raise XzCommandError(f"xz exited with status {xz_process.returncode} for {path}: {error_text}") from cause
 
 
-def _send_pickle_to_xz(obj: object, xz_process: XzProcess) -> None:
+def _send_pickle_to_xz(obj, xz_process):
     """Stream the pickle of an object into a running xz process and wait for xz to exit.
 
     BrokenPipeError is suppressed because it only means xz exited before
@@ -94,8 +91,8 @@ def _send_pickle_to_xz(obj: object, xz_process: XzProcess) -> None:
     awaited even when pickling fails, so no xz process is left running.
 
     Args:
-        obj: Object to pickle.
-        xz_process: Running xz process whose standard input is a pipe.
+        obj (object): Object to pickle.
+        xz_process (subprocess.Popen): Running xz process whose standard input is a pipe.
     """
     try:
         with contextlib.suppress(BrokenPipeError):
@@ -106,7 +103,7 @@ def _send_pickle_to_xz(obj: object, xz_process: XzProcess) -> None:
         xz_process.wait()
 
 
-def _receive_pickle_from_xz(xz_process: XzProcess) -> object:
+def _receive_pickle_from_xz(xz_process):
     """Load one pickled object from a running xz process and wait for xz to exit.
 
     After the object is loaded, the output is read once more to confirm
@@ -116,9 +113,9 @@ def _receive_pickle_from_xz(xz_process: XzProcess) -> object:
     status reflects the file and not the closed pipe.
 
     Args:
-        xz_process: Running xz process whose standard output is a pipe.
+        xz_process (subprocess.Popen): Running xz process whose standard output is a pipe.
     Returns:
-        The unpickled object.
+        object: The unpickled object.
     Raises:
         pickle.UnpicklingError: If data follows the pickled object.
     """
@@ -132,7 +129,7 @@ def _receive_pickle_from_xz(xz_process: XzProcess) -> object:
         xz_process.wait()
 
 
-def save_compressed_pickle(obj: object, directory_path: Optional[str] = None) -> None:
+def save_obj(obj, directory_path=None):
     """Pickle an object and save it as an xz-compressed file named by the object.
 
     The file name is the object's filename attribute and the file is
@@ -147,9 +144,9 @@ def save_compressed_pickle(obj: object, directory_path: Optional[str] = None) ->
     temporary file is removed and an existing target is left untouched.
 
     Args:
-        obj: Object to save. It must be picklable and have a filename attribute.
-        directory_path: Directory to save into. DEFAULT_DIRECTORY_PATH is
-            used when it is None.
+        obj (object): Object to save. It must be picklable and have a filename attribute.
+        directory_path (str, optional): Directory to save into.
+            DEFAULT_DIRECTORY_PATH is used when it is None.
     Raises:
         ValueError: If the object has no usable filename attribute.
         XzCommandError: If xz exits with an error.
@@ -167,7 +164,7 @@ def save_compressed_pickle(obj: object, directory_path: Optional[str] = None) ->
         temp_path.unlink(missing_ok=True)
 
 
-def load_compressed_pickle(file_name: str, directory_path: Optional[str] = None) -> object:
+def load_obj(file_name, directory_path=None):
     """Load an object from an xz-compressed pickle file in a directory.
 
     xz decompresses to a pipe and the object is unpickled from that pipe
@@ -179,11 +176,11 @@ def load_compressed_pickle(file_name: str, directory_path: Optional[str] = None)
     code contained in the file.
 
     Args:
-        file_name: Name of the compressed file, as in the object's filename attribute.
-        directory_path: Directory that holds the file.
+        file_name (str): Name of the compressed file, as in the object's filename attribute.
+        directory_path (str, optional): Directory that holds the file.
             DEFAULT_DIRECTORY_PATH is used when it is None.
     Returns:
-        The stored object.
+        object: The stored object.
     Raises:
         XzCommandError: If xz exits with an error.
         pickle.UnpicklingError: If the decompressed data is not exactly one pickled object.
