@@ -28,8 +28,6 @@ class XzCommandError(RuntimeError):
     """The xz command exited with an error while writing, testing or reading a file."""
 
 
-DAMAGED_FILE_ERRORS = (XzCommandError, pickle.UnpicklingError, EOFError)
-
 
 def _resolve_directory(given_dir, default_dir):
     """Return the given directory, or the default directory when none is given.
@@ -224,21 +222,23 @@ def save_obj(obj, save_dir=None):
 
 
 def load_obj(file_name, load_dir=None):
-    """Load an object from an xz-compressed pickle file, skipping a damaged file.
+    """Load an object from an xz-compressed pickle file, or return None if that fails.
 
-    The file on disk is never changed, so any number of readers can use
-    it at once. A damaged file does not stop the caller: it is reported
-    with one line on standard error and None is returned, so a run over
-    many files keeps going. The report is a plain print and not a logging
-    call, so it does not depend on how logging is set up in the calling
-    code. A file is damaged when xz cannot decompress it,
-    for example because it was cut short, or when the decompressed data
-    is not exactly one pickled object. A missing file is not treated as
-    damaged and raises, because skipping it would hide a wrong directory
-    or file name. Other errors, such as a class that cannot be imported,
-    also raise, because they are not a fault of the file. The caller
-    must check for None, which also means a stored None cannot be told
-    apart from a skipped file. Only load files from a trusted source:
+    The caller gets either the stored object or None, and never an
+    exception from the load itself, so one bad file does not stop a run
+    over many files. Every failure is reported with one line on standard
+    error that names the file and the reason: a missing file, a file xz
+    cannot decompress because it was cut short, data that is not exactly
+    one pickled object, or a class that cannot be imported. The report is
+    a plain print and not a logging call, so it does not depend on how
+    logging is set up in the calling code. All exception types are
+    caught because rebuilding an object runs code from its classes,
+    which can raise anything, so a list of expected types could not be
+    complete. Interrupts such as Ctrl-C are not caught. The caller must
+    compare the result with None using "is None": a stored object can be
+    empty and still be valid, and a stored None cannot be told apart from
+    a failed load. The file on disk is never changed, so any number of
+    readers can use it at once. Only load files from a trusted source:
     unpickling can run code contained in the file.
 
     Args:
@@ -246,15 +246,11 @@ def load_obj(file_name, load_dir=None):
         load_dir (str, optional): Directory that holds the file.
             DEFAULT_LOAD_DIR is used when it is None.
     Returns:
-        object: The stored object, or None if the file is damaged.
-    Raises:
-        FileNotFoundError: If the file does not exist.
+        object: The stored object, or None if it could not be loaded.
     """
     source_path = _resolve_directory(load_dir, DEFAULT_LOAD_DIR) / file_name
-    if not source_path.is_file():
-        raise FileNotFoundError(f"No file to load at {source_path}")
     try:
         return _load_obj_strictly(source_path)
-    except DAMAGED_FILE_ERRORS as error:
-        print(f"Skipped damaged file {source_path}: {error}", file=sys.stderr)
+    except Exception as error:  # Deliberately broad: see the docstring.
+        print(f"Could not load {source_path}: {type(error).__name__}: {error}", file=sys.stderr)
         return None

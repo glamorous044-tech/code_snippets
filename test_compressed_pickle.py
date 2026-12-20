@@ -112,8 +112,7 @@ def test_save_and_load_defaults_are_separate_directories(tmp_path, monkeypatch):
     monkeypatch.setattr(compressed_pickle, "DEFAULT_LOAD_DIR", str(load_directory))
     save_obj(build_sample("a"))
     assert (save_directory / SAMPLE_FILE_NAME).exists()
-    with pytest.raises(FileNotFoundError):
-        load_obj(SAMPLE_FILE_NAME)
+    assert load_obj(SAMPLE_FILE_NAME) is None
 
 
 def test_directories_are_accepted_by_keyword(tmp_path):
@@ -224,15 +223,33 @@ def test_load_records_nothing_for_an_intact_file(tmp_path, capsys):
     assert capsys.readouterr().err == ""
 
 
-def test_load_raises_for_a_missing_file_instead_of_skipping_it(tmp_path):
-    with pytest.raises(FileNotFoundError, match="missing.pkl.xz"):
-        load_obj("missing.pkl.xz", str(tmp_path))
+def test_load_returns_none_for_a_missing_file_and_reports_it(tmp_path, capsys):
+    assert load_obj("missing.pkl.xz", str(tmp_path)) is None
+    reported = capsys.readouterr().err
+    assert "missing.pkl.xz" in reported
+    assert "No such file" in reported
 
 
-def test_load_raises_when_the_class_of_the_object_cannot_be_found(tmp_path, monkeypatch):
+def test_load_returns_none_when_the_class_of_the_object_cannot_be_found(tmp_path, monkeypatch, capsys):
     save_obj(build_sample("a"), str(tmp_path))
     monkeypatch.delattr(sys.modules[__name__], "NamedSample")
-    with pytest.raises(AttributeError):
+    assert load_obj(SAMPLE_FILE_NAME, str(tmp_path)) is None
+    assert "AttributeError" in capsys.readouterr().err
+
+
+def test_load_returns_an_empty_object_as_itself_and_not_as_none(tmp_path):
+    save_obj(NamedSample(filename=SAMPLE_FILE_NAME, rows=[]), str(tmp_path))
+    loaded = load_obj(SAMPLE_FILE_NAME, str(tmp_path))
+    assert loaded is not None
+    assert loaded.rows == []
+
+
+def test_load_does_not_swallow_a_keyboard_interrupt(tmp_path, monkeypatch):
+    def interrupt(source_path):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(compressed_pickle, "_load_obj_strictly", interrupt)
+    with pytest.raises(KeyboardInterrupt):
         load_obj(SAMPLE_FILE_NAME, str(tmp_path))
 
 
