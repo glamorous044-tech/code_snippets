@@ -4,20 +4,35 @@ import lzma
 import pickle
 import subprocess
 import threading
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List
+from types import SimpleNamespace
+from typing import List
 
 import pytest
 
 import compressed_pickle
-from compressed_pickle import XzCommandError, read_compressed_pickle, write_compressed_pickle
+from compressed_pickle import XzCommandError, load_compressed_pickle, save_compressed_pickle
 
-SampleObject = Dict[str, List[str]]
+SAMPLE_FILE_NAME: str = "sample.pkl.xz"
 
 
-def build_sample_object(marker: str, row_count: int = 2000) -> SampleObject:
+@dataclass
+class NamedSample:
+    """Synthetic object that carries its own file name."""
+
+    filename: str
+    rows: List[str]
+
+
+def build_sample(marker: str, row_count: int = 2000, filename: str = SAMPLE_FILE_NAME) -> NamedSample:
     """Build a synthetic object whose content depends on the marker."""
-    return {"marker": [marker], "rows": [f"{marker}-{index}" for index in range(row_count)]}
+    return NamedSample(filename=filename, rows=[f"{marker}-{index}" for index in range(row_count)])
+
+
+def build_unpicklable_sample() -> SimpleNamespace:
+    """Build an object that has a file name but cannot be pickled."""
+    return SimpleNamespace(filename=SAMPLE_FILE_NAME, payload=lambda: None)
 
 
 def list_temp_files(directory: Path) -> List[str]:
@@ -26,183 +41,186 @@ def list_temp_files(directory: Path) -> List[str]:
 
 
 def test_round_trip_returns_an_equal_object(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    sample = build_sample_object("a")
-    write_compressed_pickle(sample, str(target_path))
-    assert read_compressed_pickle(str(target_path)) == sample
+    sample = build_sample("a")
+    save_compressed_pickle(sample, str(tmp_path))
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) == sample
 
 
-def test_omitted_path_means_the_default_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    default_path = tmp_path / "default.pkl.xz"
-    monkeypatch.setattr(compressed_pickle, "DEFAULT_PICKLE_PATH", str(default_path))
-    sample = build_sample_object("a")
-    write_compressed_pickle(sample)
-    assert default_path.exists()
-    assert read_compressed_pickle() == sample
+def test_save_names_the_file_exactly_as_the_filename_attribute(tmp_path: Path) -> None:
+    save_compressed_pickle(build_sample("a", filename="chosen_name.bin"), str(tmp_path))
+    assert [path.name for path in tmp_path.iterdir()] == ["chosen_name.bin"]
 
 
-def test_a_path_of_none_means_the_default_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    default_path = tmp_path / "default.pkl.xz"
-    monkeypatch.setattr(compressed_pickle, "DEFAULT_PICKLE_PATH", str(default_path))
-    sample = build_sample_object("a")
-    write_compressed_pickle(sample, None)
-    assert read_compressed_pickle(None) == sample
-    assert read_compressed_pickle(str(default_path)) == sample
+def test_save_rejects_an_object_without_a_filename_attribute(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="filename is None"):
+        save_compressed_pickle({"rows": ["a"]}, str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_a_given_path_is_used_instead_of_the_default_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    default_path = tmp_path / "default.pkl.xz"
-    monkeypatch.setattr(compressed_pickle, "DEFAULT_PICKLE_PATH", str(default_path))
-    write_compressed_pickle(build_sample_object("a"), str(tmp_path / "given.pkl.xz"))
-    assert not default_path.exists()
-    assert (tmp_path / "given.pkl.xz").exists()
+@pytest.mark.parametrize("bad_filename", ["", 7, None, b"sample.pkl.xz"])
+def test_save_rejects_a_filename_that_is_empty_or_not_a_string(tmp_path: Path, bad_filename: object) -> None:
+    with pytest.raises(ValueError, match="Cannot name a file"):
+        save_compressed_pickle(SimpleNamespace(filename=bad_filename), str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_relative_default_path_uses_the_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_omitted_directory_means_the_default_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_DIRECTORY_PATH", str(tmp_path))
+    sample = build_sample("a")
+    save_compressed_pickle(sample)
+    assert (tmp_path / SAMPLE_FILE_NAME).exists()
+    assert load_compressed_pickle(SAMPLE_FILE_NAME) == sample
+
+
+def test_a_directory_of_none_means_the_default_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_DIRECTORY_PATH", str(tmp_path))
+    sample = build_sample("a")
+    save_compressed_pickle(sample, None)
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, None) == sample
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) == sample
+
+
+def test_a_given_directory_is_used_instead_of_the_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    default_directory = tmp_path / "default"
+    given_directory = tmp_path / "given"
+    default_directory.mkdir()
+    given_directory.mkdir()
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_DIRECTORY_PATH", str(default_directory))
+    save_compressed_pickle(build_sample("a"), str(given_directory))
+    assert list(default_directory.iterdir()) == []
+    assert (given_directory / SAMPLE_FILE_NAME).exists()
+
+
+def test_relative_default_directory_uses_the_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    sample = build_sample_object("a")
-    write_compressed_pickle(sample)
-    assert (tmp_path / compressed_pickle.DEFAULT_PICKLE_PATH).exists()
-    assert read_compressed_pickle() == sample
+    sample = build_sample("a")
+    save_compressed_pickle(sample)
+    assert (tmp_path / SAMPLE_FILE_NAME).exists()
+    assert load_compressed_pickle(SAMPLE_FILE_NAME) == sample
     assert list_temp_files(tmp_path) == []
 
 
-def test_writing_twice_gives_the_same_result_as_writing_once(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    sample = build_sample_object("a")
-    write_compressed_pickle(sample, str(target_path))
-    write_compressed_pickle(sample, str(target_path))
-    assert read_compressed_pickle(str(target_path)) == sample
-    assert [path.name for path in tmp_path.iterdir()] == ["sample.pkl.xz"]
+def test_saving_twice_gives_the_same_result_as_saving_once(tmp_path: Path) -> None:
+    sample = build_sample("a")
+    save_compressed_pickle(sample, str(tmp_path))
+    save_compressed_pickle(sample, str(tmp_path))
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) == sample
+    assert [path.name for path in tmp_path.iterdir()] == [SAMPLE_FILE_NAME]
 
 
-def test_write_replaces_an_existing_target(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    write_compressed_pickle(build_sample_object("old"), str(target_path))
-    write_compressed_pickle(build_sample_object("new"), str(target_path))
-    assert read_compressed_pickle(str(target_path)) == build_sample_object("new")
+def test_save_replaces_an_existing_file(tmp_path: Path) -> None:
+    save_compressed_pickle(build_sample("old"), str(tmp_path))
+    save_compressed_pickle(build_sample("new"), str(tmp_path))
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) == build_sample("new")
 
 
-def test_write_leaves_no_temporary_file_after_success(tmp_path: Path) -> None:
-    write_compressed_pickle(build_sample_object("a"), str(tmp_path / "sample.pkl.xz"))
+def test_save_leaves_no_temporary_file_after_success(tmp_path: Path) -> None:
+    save_compressed_pickle(build_sample("a"), str(tmp_path))
     assert list_temp_files(tmp_path) == []
 
 
-def test_write_of_unpicklable_object_creates_no_target_and_no_temporary_file(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
+def test_save_of_unpicklable_object_creates_no_file_and_no_temporary_file(tmp_path: Path) -> None:
     with pytest.raises((pickle.PicklingError, AttributeError, TypeError)):
-        write_compressed_pickle(lambda: None, str(target_path))
-    assert not target_path.exists()
+        save_compressed_pickle(build_unpicklable_sample(), str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_save_keeps_the_previous_file_intact(tmp_path: Path) -> None:
+    save_compressed_pickle(build_sample("old"), str(tmp_path))
+    with pytest.raises((pickle.PicklingError, AttributeError, TypeError)):
+        save_compressed_pickle(build_unpicklable_sample(), str(tmp_path))
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) == build_sample("old")
     assert list_temp_files(tmp_path) == []
 
 
-def test_failed_write_keeps_the_previous_target_intact(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    write_compressed_pickle(build_sample_object("old"), str(target_path))
-    with pytest.raises((pickle.PicklingError, AttributeError, TypeError)):
-        write_compressed_pickle(lambda: None, str(target_path))
-    assert read_compressed_pickle(str(target_path)) == build_sample_object("old")
-
-
-def test_write_into_missing_directory_raises_file_not_found(tmp_path: Path) -> None:
+def test_save_into_missing_directory_raises_file_not_found(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
-        write_compressed_pickle(build_sample_object("a"), str(tmp_path / "missing" / "sample.pkl.xz"))
+        save_compressed_pickle(build_sample("a"), str(tmp_path / "missing"))
 
 
-def test_written_file_passes_the_xz_integrity_test(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    write_compressed_pickle(build_sample_object("a"), str(target_path))
-    assert subprocess.run(["xz", "--test", str(target_path)]).returncode == 0
+def test_saved_file_passes_the_xz_integrity_test(tmp_path: Path) -> None:
+    save_compressed_pickle(build_sample("a"), str(tmp_path))
+    assert subprocess.run(["xz", "--test", str(tmp_path / SAMPLE_FILE_NAME)]).returncode == 0
 
 
-def test_read_rejects_a_truncated_file_with_the_xz_message(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    write_compressed_pickle(build_sample_object("a", row_count=200000), str(target_path))
-    truncated_path = tmp_path / "truncated.pkl.xz"
-    complete_bytes = target_path.read_bytes()
-    truncated_path.write_bytes(complete_bytes[: len(complete_bytes) // 2])
+def test_load_rejects_a_truncated_file_with_the_xz_message(tmp_path: Path) -> None:
+    save_compressed_pickle(build_sample("a", row_count=200000), str(tmp_path))
+    complete_bytes = (tmp_path / SAMPLE_FILE_NAME).read_bytes()
+    (tmp_path / "truncated.pkl.xz").write_bytes(complete_bytes[: len(complete_bytes) // 2])
     with pytest.raises(XzCommandError, match="Unexpected end of input"):
-        read_compressed_pickle(str(truncated_path))
+        load_compressed_pickle("truncated.pkl.xz", str(tmp_path))
 
 
-def test_read_rejects_a_file_that_is_not_xz(tmp_path: Path) -> None:
-    plain_path = tmp_path / "plain.pkl.xz"
-    plain_path.write_bytes(pickle.dumps(build_sample_object("a")))
+def test_load_rejects_a_file_that_is_not_xz(tmp_path: Path) -> None:
+    (tmp_path / "plain.pkl.xz").write_bytes(pickle.dumps(build_sample("a")))
     with pytest.raises(XzCommandError, match="File format not recognized"):
-        read_compressed_pickle(str(plain_path))
+        load_compressed_pickle("plain.pkl.xz", str(tmp_path))
 
 
-def test_read_rejects_a_missing_file(tmp_path: Path) -> None:
+def test_load_rejects_a_missing_file(tmp_path: Path) -> None:
     with pytest.raises(XzCommandError, match="No such file"):
-        read_compressed_pickle(str(tmp_path / "missing.pkl.xz"))
+        load_compressed_pickle("missing.pkl.xz", str(tmp_path))
 
 
-def test_read_rejects_an_empty_xz_file(tmp_path: Path) -> None:
-    empty_path = tmp_path / "empty.pkl.xz"
-    empty_path.write_bytes(lzma.compress(b""))
+def test_load_rejects_an_empty_xz_file(tmp_path: Path) -> None:
+    (tmp_path / "empty.pkl.xz").write_bytes(lzma.compress(b""))
     with pytest.raises(EOFError):
-        read_compressed_pickle(str(empty_path))
+        load_compressed_pickle("empty.pkl.xz", str(tmp_path))
 
 
-def test_read_rejects_xz_content_that_is_not_a_pickle(tmp_path: Path) -> None:
-    text_path = tmp_path / "text.pkl.xz"
-    text_path.write_bytes(lzma.compress(b"this is not a pickle " * 100000))
+def test_load_rejects_xz_content_that_is_not_a_pickle(tmp_path: Path) -> None:
+    (tmp_path / "text.pkl.xz").write_bytes(lzma.compress(b"this is not a pickle " * 100000))
     with pytest.raises(pickle.UnpicklingError):
-        read_compressed_pickle(str(text_path))
+        load_compressed_pickle("text.pkl.xz", str(tmp_path))
 
 
-def test_read_rejects_data_after_the_pickled_object(tmp_path: Path) -> None:
-    doubled_path = tmp_path / "doubled.pkl.xz"
-    one_pickle = pickle.dumps(build_sample_object("a"))
-    doubled_path.write_bytes(lzma.compress(one_pickle + one_pickle))
+def test_load_rejects_data_after_the_pickled_object(tmp_path: Path) -> None:
+    one_pickle = pickle.dumps(build_sample("a"))
+    (tmp_path / "doubled.pkl.xz").write_bytes(lzma.compress(one_pickle + one_pickle))
     with pytest.raises(pickle.UnpicklingError, match="after the end"):
-        read_compressed_pickle(str(doubled_path))
+        load_compressed_pickle("doubled.pkl.xz", str(tmp_path))
 
 
-def test_written_file_is_readable_by_the_lzma_module(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    sample = build_sample_object("a")
-    write_compressed_pickle(sample, str(target_path))
-    with lzma.open(target_path, "rb") as compressed_file:
+def test_saved_file_is_readable_by_the_lzma_module(tmp_path: Path) -> None:
+    sample = build_sample("a")
+    save_compressed_pickle(sample, str(tmp_path))
+    with lzma.open(tmp_path / SAMPLE_FILE_NAME, "rb") as compressed_file:
         assert pickle.load(compressed_file) == sample
 
 
-def test_file_written_by_the_lzma_module_is_readable(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    sample = build_sample_object("a")
-    with lzma.open(target_path, "wb") as compressed_file:
+def test_file_written_by_the_lzma_module_is_loadable(tmp_path: Path) -> None:
+    sample = build_sample("a")
+    with lzma.open(tmp_path / SAMPLE_FILE_NAME, "wb") as compressed_file:
         pickle.dump(sample, compressed_file)
-    assert read_compressed_pickle(str(target_path)) == sample
+    assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) == sample
 
 
-def test_reader_never_sees_a_partial_file_while_a_writer_replaces_it(tmp_path: Path) -> None:
-    target_path = tmp_path / "sample.pkl.xz"
-    versions = [build_sample_object(str(number), row_count=50000) for number in range(4)]
-    write_compressed_pickle(versions[0], str(target_path))
+def test_loader_never_sees_a_partial_file_while_a_saver_replaces_it(tmp_path: Path) -> None:
+    versions = [build_sample(str(number), row_count=50000) for number in range(4)]
+    save_compressed_pickle(versions[0], str(tmp_path))
 
-    def rewrite_target() -> None:
+    def resave_versions() -> None:
         for round_number in range(12):
-            write_compressed_pickle(versions[round_number % len(versions)], str(target_path))
+            save_compressed_pickle(versions[round_number % len(versions)], str(tmp_path))
 
-    writer = threading.Thread(target=rewrite_target)
-    writer.start()
-    read_count = 0
-    while writer.is_alive():
-        assert read_compressed_pickle(str(target_path)) in versions
-        read_count += 1
-    writer.join()
-    assert read_count > 0
+    saver = threading.Thread(target=resave_versions)
+    saver.start()
+    load_count = 0
+    while saver.is_alive():
+        assert load_compressed_pickle(SAMPLE_FILE_NAME, str(tmp_path)) in versions
+        load_count += 1
+    saver.join()
+    assert load_count > 0
     assert list_temp_files(tmp_path) == []
 
 
-def test_simultaneous_writers_to_different_targets_do_not_interfere(tmp_path: Path) -> None:
-    numbers = [str(number) for number in range(8)]
-    samples = {tmp_path / f"sample_{number}.pkl.xz": build_sample_object(number, row_count=50000) for number in numbers}
-    writers = [threading.Thread(target=write_compressed_pickle, args=(obj, str(path))) for path, obj in samples.items()]
-    for writer in writers:
-        writer.start()
-    for writer in writers:
-        writer.join()
-    for path, sample in samples.items():
-        assert read_compressed_pickle(str(path)) == sample
+def test_simultaneous_savers_of_different_objects_do_not_interfere(tmp_path: Path) -> None:
+    samples = [build_sample(str(number), row_count=50000, filename=f"sample_{number}.pkl.xz") for number in range(8)]
+    savers = [threading.Thread(target=save_compressed_pickle, args=(sample, str(tmp_path))) for sample in samples]
+    for saver in savers:
+        saver.start()
+    for saver in savers:
+        saver.join()
+    for sample in samples:
+        assert load_compressed_pickle(sample.filename, str(tmp_path)) == sample
     assert list_temp_files(tmp_path) == []

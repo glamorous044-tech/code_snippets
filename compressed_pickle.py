@@ -1,8 +1,9 @@
 """Store Python objects as xz-compressed pickle files.
 
-The xz command-line tool does the compression. Python streams the pickle
-through a pipe, so no uncompressed copy is written to disk or held in
-memory. POSIX only.
+Each object is saved to its own file in a directory. The file name is
+the object's filename attribute. The xz command-line tool does the
+compression. Python streams the pickle through a pipe, so no
+uncompressed copy is written to disk or held in memory. POSIX only.
 """
 
 import contextlib
@@ -18,7 +19,7 @@ from typing import IO, List, Optional, Tuple
 XZ_COMPRESS_COMMAND: List[str] = ["xz", "--compress", "--stdout", "--threads=0"]
 XZ_DECOMPRESS_COMMAND: List[str] = ["xz", "--decompress", "--stdout"]
 XZ_ACCEPTED_EXIT_STATUSES: Tuple[int, int] = (0, -signal.SIGPIPE)
-DEFAULT_PICKLE_PATH: str = "object.pkl.xz"
+DEFAULT_DIRECTORY_PATH: str = "."
 
 XzProcess = subprocess.Popen
 
@@ -27,19 +28,39 @@ class XzCommandError(RuntimeError):
     """The xz command exited with an error while writing or reading a file."""
 
 
-def _resolve_path(path: Optional[str]) -> Path:
-    """Return the given path, or the default path when none is given.
+def _resolve_directory(directory_path: Optional[str]) -> Path:
+    """Return the given directory, or the default directory when none is given.
 
     The default is looked up on every call and is not bound in the
-    public signatures, so a change to DEFAULT_PICKLE_PATH after import
+    public signatures, so a change to DEFAULT_DIRECTORY_PATH after import
     takes effect.
 
     Args:
-        path: Path given by the caller, or None.
+        directory_path: Directory given by the caller, or None.
     Returns:
-        The path to use.
+        The directory to use.
     """
-    return Path(DEFAULT_PICKLE_PATH if path is None else path)
+    return Path(DEFAULT_DIRECTORY_PATH if directory_path is None else directory_path)
+
+
+def _get_file_name(obj: object) -> str:
+    """Return the file name of an object, taken from its filename attribute.
+
+    An object without a usable filename is rejected rather than given a
+    made-up name, because objects saved under a shared fallback name
+    would overwrite each other silently.
+
+    Args:
+        obj: Object to name a file for.
+    Returns:
+        The file name, exactly as the attribute gives it.
+    Raises:
+        ValueError: If the attribute is missing, is not a string or is empty.
+    """
+    file_name = getattr(obj, "filename", None)
+    if not isinstance(file_name, str) or not file_name:
+        raise ValueError(f"Cannot name a file for a {type(obj).__name__} object: its filename is {file_name!r}")
+    return file_name
 
 
 def _raise_if_xz_failed(xz_process: XzProcess, error_file: IO[bytes], path: Path, cause: Optional[Exception]) -> None:
@@ -111,41 +132,43 @@ def _receive_pickle_from_xz(xz_process: XzProcess) -> object:
         xz_process.wait()
 
 
-def write_compressed_pickle(obj: object, target_path: Optional[str] = None) -> None:
-    """Pickle an object and store it as an xz-compressed file.
+def save_compressed_pickle(obj: object, directory_path: Optional[str] = None) -> None:
+    """Pickle an object and save it as an xz-compressed file named by the object.
 
-    The pickle is streamed into xz, and xz writes to a uniquely named
-    temporary file beside the target. The call returns only after xz has
-    exited. The temporary file is renamed onto the target only if xz
-    succeeded, and the rename is atomic, so a reader sees either the
-    previous file or the complete new one and never a partial file. The
-    temporary file is in the target's directory because a rename is only
-    atomic within one filesystem. Its unique name keeps simultaneous
-    writers from colliding. On any failure the temporary file is removed
-    and an existing target is left untouched.
+    The file name is the object's filename attribute and the file is
+    placed in the directory. The pickle is streamed into xz, and xz
+    writes to a uniquely named temporary file beside the target. The call
+    returns only after xz has exited. The temporary file is renamed onto
+    the target only if xz succeeded, and the rename is atomic, so a
+    reader sees either the previous file or the complete new one and
+    never a partial file. The temporary file is in the target's directory
+    because a rename is only atomic within one filesystem. Its unique
+    name keeps simultaneous writers from colliding. On any failure the
+    temporary file is removed and an existing target is left untouched.
 
     Args:
-        obj: Object to store. It must be picklable.
-        target_path: Path of the compressed file to create or replace.
-            DEFAULT_PICKLE_PATH is used when it is None.
+        obj: Object to save. It must be picklable and have a filename attribute.
+        directory_path: Directory to save into. DEFAULT_DIRECTORY_PATH is
+            used when it is None.
     Raises:
+        ValueError: If the object has no usable filename attribute.
         XzCommandError: If xz exits with an error.
     """
-    resolved_path = _resolve_path(target_path)
-    temp_path = resolved_path.with_name(f".{resolved_path.name}.{uuid.uuid4().hex}.tmp")
+    target_path = _resolve_directory(directory_path) / _get_file_name(obj)
+    temp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with open(temp_path, "wb") as temp_file, tempfile.TemporaryFile() as error_file:
             pipe = subprocess.PIPE
             xz_process = subprocess.Popen(XZ_COMPRESS_COMMAND, stdin=pipe, stdout=temp_file, stderr=error_file)
             _send_pickle_to_xz(obj, xz_process)
-            _raise_if_xz_failed(xz_process, error_file, resolved_path, cause=None)
-        os.replace(temp_path, resolved_path)
+            _raise_if_xz_failed(xz_process, error_file, target_path, cause=None)
+        os.replace(temp_path, target_path)
     finally:
         temp_path.unlink(missing_ok=True)
 
 
-def read_compressed_pickle(source_path: Optional[str] = None) -> object:
-    """Load an object from an xz-compressed pickle file.
+def load_compressed_pickle(file_name: str, directory_path: Optional[str] = None) -> object:
+    """Load an object from an xz-compressed pickle file in a directory.
 
     xz decompresses to a pipe and the object is unpickled from that pipe
     as the data arrives. The file on disk is never changed, so any number
@@ -156,8 +179,9 @@ def read_compressed_pickle(source_path: Optional[str] = None) -> object:
     code contained in the file.
 
     Args:
-        source_path: Path of the compressed file to read.
-            DEFAULT_PICKLE_PATH is used when it is None.
+        file_name: Name of the compressed file, as in the object's filename attribute.
+        directory_path: Directory that holds the file.
+            DEFAULT_DIRECTORY_PATH is used when it is None.
     Returns:
         The stored object.
     Raises:
@@ -165,14 +189,14 @@ def read_compressed_pickle(source_path: Optional[str] = None) -> object:
         pickle.UnpicklingError: If the decompressed data is not exactly one pickled object.
         EOFError: If the decompressed data is empty.
     """
-    resolved_path = _resolve_path(source_path)
-    command = XZ_DECOMPRESS_COMMAND + [str(resolved_path)]
+    source_path = _resolve_directory(directory_path) / file_name
+    command = XZ_DECOMPRESS_COMMAND + [str(source_path)]
     with tempfile.TemporaryFile() as error_file:
         xz_process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=error_file)
         try:
             obj = _receive_pickle_from_xz(xz_process)
         except (EOFError, pickle.UnpicklingError) as error:
-            _raise_if_xz_failed(xz_process, error_file, resolved_path, cause=error)
+            _raise_if_xz_failed(xz_process, error_file, source_path, cause=error)
             raise
-        _raise_if_xz_failed(xz_process, error_file, resolved_path, cause=None)
+        _raise_if_xz_failed(xz_process, error_file, source_path, cause=None)
     return obj
