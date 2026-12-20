@@ -65,7 +65,8 @@ def test_save_rejects_a_filename_that_is_empty_or_not_a_string(tmp_path, bad_fil
 
 
 def test_omitted_directory_means_the_default_directory(tmp_path, monkeypatch):
-    monkeypatch.setattr(compressed_pickle, "DEFAULT_DIRECTORY_PATH", str(tmp_path))
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_SAVE_DIR", str(tmp_path))
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_LOAD_DIR", str(tmp_path))
     sample = build_sample("a")
     save_obj(sample)
     assert (tmp_path / SAMPLE_FILE_NAME).exists()
@@ -73,7 +74,8 @@ def test_omitted_directory_means_the_default_directory(tmp_path, monkeypatch):
 
 
 def test_a_directory_of_none_means_the_default_directory(tmp_path, monkeypatch):
-    monkeypatch.setattr(compressed_pickle, "DEFAULT_DIRECTORY_PATH", str(tmp_path))
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_SAVE_DIR", str(tmp_path))
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_LOAD_DIR", str(tmp_path))
     sample = build_sample("a")
     save_obj(sample, None)
     assert load_obj(SAMPLE_FILE_NAME, None) == sample
@@ -85,7 +87,7 @@ def test_a_given_directory_is_used_instead_of_the_default(tmp_path, monkeypatch)
     given_directory = tmp_path / "given"
     default_directory.mkdir()
     given_directory.mkdir()
-    monkeypatch.setattr(compressed_pickle, "DEFAULT_DIRECTORY_PATH", str(default_directory))
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_SAVE_DIR", str(default_directory))
     save_obj(build_sample("a"), str(given_directory))
     assert list(default_directory.iterdir()) == []
     assert (given_directory / SAMPLE_FILE_NAME).exists()
@@ -98,6 +100,25 @@ def test_relative_default_directory_uses_the_working_directory(tmp_path, monkeyp
     assert (tmp_path / SAMPLE_FILE_NAME).exists()
     assert load_obj(SAMPLE_FILE_NAME) == sample
     assert list_temp_files(tmp_path) == []
+
+
+def test_save_and_load_defaults_are_separate_directories(tmp_path, monkeypatch):
+    save_directory = tmp_path / "saved"
+    load_directory = tmp_path / "loaded"
+    save_directory.mkdir()
+    load_directory.mkdir()
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_SAVE_DIR", str(save_directory))
+    monkeypatch.setattr(compressed_pickle, "DEFAULT_LOAD_DIR", str(load_directory))
+    save_obj(build_sample("a"))
+    assert (save_directory / SAMPLE_FILE_NAME).exists()
+    with pytest.raises(XzCommandError, match="No such file"):
+        load_obj(SAMPLE_FILE_NAME)
+
+
+def test_directories_are_accepted_by_keyword(tmp_path):
+    sample = build_sample("a")
+    save_obj(sample, save_dir=str(tmp_path))
+    assert load_obj(SAMPLE_FILE_NAME, load_dir=str(tmp_path)) == sample
 
 
 def test_saving_twice_gives_the_same_result_as_saving_once(tmp_path):

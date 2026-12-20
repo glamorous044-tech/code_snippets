@@ -18,26 +18,28 @@ from pathlib import Path
 XZ_COMPRESS_COMMAND = ["xz", "--compress", "--stdout", "--threads=0"]
 XZ_DECOMPRESS_COMMAND = ["xz", "--decompress", "--stdout"]
 XZ_ACCEPTED_EXIT_STATUSES = (0, -signal.SIGPIPE)
-DEFAULT_DIRECTORY_PATH = "."
+DEFAULT_SAVE_DIR = "."
+DEFAULT_LOAD_DIR = "."
 
 
 class XzCommandError(RuntimeError):
     """The xz command exited with an error while writing or reading a file."""
 
 
-def _resolve_directory(directory_path):
+def _resolve_directory(given_dir, default_dir):
     """Return the given directory, or the default directory when none is given.
 
-    The default is looked up on every call and is not bound in the
-    public signatures, so a change to DEFAULT_DIRECTORY_PATH after import
-    takes effect.
+    The callers pass the default at call time and do not bind it in the
+    public signatures, so a change to DEFAULT_SAVE_DIR or
+    DEFAULT_LOAD_DIR after import takes effect.
 
     Args:
-        directory_path (str, optional): Directory given by the caller, or None.
+        given_dir (str, optional): Directory given by the caller, or None.
+        default_dir (str): Directory to use when none is given.
     Returns:
         pathlib.Path: The directory to use.
     """
-    return Path(DEFAULT_DIRECTORY_PATH if directory_path is None else directory_path)
+    return Path(default_dir if given_dir is None else given_dir)
 
 
 def _get_file_name(obj):
@@ -129,7 +131,7 @@ def _receive_pickle_from_xz(xz_process):
         xz_process.wait()
 
 
-def save_obj(obj, directory_path=None):
+def save_obj(obj, save_dir=None):
     """Pickle an object and save it as an xz-compressed file named by the object.
 
     The file name is the object's filename attribute and the file is
@@ -145,13 +147,13 @@ def save_obj(obj, directory_path=None):
 
     Args:
         obj (object): Object to save. It must be picklable and have a filename attribute.
-        directory_path (str, optional): Directory to save into.
-            DEFAULT_DIRECTORY_PATH is used when it is None.
+        save_dir (str, optional): Directory to save into. DEFAULT_SAVE_DIR
+            is used when it is None.
     Raises:
         ValueError: If the object has no usable filename attribute.
         XzCommandError: If xz exits with an error.
     """
-    target_path = _resolve_directory(directory_path) / _get_file_name(obj)
+    target_path = _resolve_directory(save_dir, DEFAULT_SAVE_DIR) / _get_file_name(obj)
     temp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with open(temp_path, "wb") as temp_file, tempfile.TemporaryFile() as error_file:
@@ -164,7 +166,7 @@ def save_obj(obj, directory_path=None):
         temp_path.unlink(missing_ok=True)
 
 
-def load_obj(file_name, directory_path=None):
+def load_obj(file_name, load_dir=None):
     """Load an object from an xz-compressed pickle file in a directory.
 
     xz decompresses to a pipe and the object is unpickled from that pipe
@@ -177,8 +179,8 @@ def load_obj(file_name, directory_path=None):
 
     Args:
         file_name (str): Name of the compressed file, as in the object's filename attribute.
-        directory_path (str, optional): Directory that holds the file.
-            DEFAULT_DIRECTORY_PATH is used when it is None.
+        load_dir (str, optional): Directory that holds the file.
+            DEFAULT_LOAD_DIR is used when it is None.
     Returns:
         object: The stored object.
     Raises:
@@ -186,7 +188,7 @@ def load_obj(file_name, directory_path=None):
         pickle.UnpicklingError: If the decompressed data is not exactly one pickled object.
         EOFError: If the decompressed data is empty.
     """
-    source_path = _resolve_directory(directory_path) / file_name
+    source_path = _resolve_directory(load_dir, DEFAULT_LOAD_DIR) / file_name
     command = XZ_DECOMPRESS_COMMAND + [str(source_path)]
     with tempfile.TemporaryFile() as error_file:
         xz_process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=error_file)
