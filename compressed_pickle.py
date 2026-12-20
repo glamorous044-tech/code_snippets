@@ -18,12 +18,28 @@ from typing import IO, List, Optional, Tuple
 XZ_COMPRESS_COMMAND: List[str] = ["xz", "--compress", "--stdout", "--threads=0"]
 XZ_DECOMPRESS_COMMAND: List[str] = ["xz", "--decompress", "--stdout"]
 XZ_ACCEPTED_EXIT_STATUSES: Tuple[int, int] = (0, -signal.SIGPIPE)
+DEFAULT_PICKLE_PATH: str = "object.pkl.xz"
 
 XzProcess = subprocess.Popen
 
 
 class XzCommandError(RuntimeError):
     """The xz command exited with an error while writing or reading a file."""
+
+
+def _resolve_path(path: Optional[str]) -> Path:
+    """Return the given path, or the default path when none is given.
+
+    The default is looked up on every call and is not bound in the
+    public signatures, so a change to DEFAULT_PICKLE_PATH after import
+    takes effect.
+
+    Args:
+        path: Path given by the caller, or None.
+    Returns:
+        The path to use.
+    """
+    return Path(DEFAULT_PICKLE_PATH if path is None else path)
 
 
 def _raise_if_xz_failed(xz_process: XzProcess, error_file: IO[bytes], path: Path, cause: Optional[Exception]) -> None:
@@ -95,7 +111,7 @@ def _receive_pickle_from_xz(xz_process: XzProcess) -> object:
         xz_process.wait()
 
 
-def write_compressed_pickle(obj: object, target_path: Path) -> None:
+def write_compressed_pickle(obj: object, target_path: Optional[str] = None) -> None:
     """Pickle an object and store it as an xz-compressed file.
 
     The pickle is streamed into xz, and xz writes to a uniquely named
@@ -111,22 +127,24 @@ def write_compressed_pickle(obj: object, target_path: Path) -> None:
     Args:
         obj: Object to store. It must be picklable.
         target_path: Path of the compressed file to create or replace.
+            DEFAULT_PICKLE_PATH is used when it is None.
     Raises:
         XzCommandError: If xz exits with an error.
     """
-    temp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.tmp")
+    resolved_path = _resolve_path(target_path)
+    temp_path = resolved_path.with_name(f".{resolved_path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with open(temp_path, "wb") as temp_file, tempfile.TemporaryFile() as error_file:
             pipe = subprocess.PIPE
             xz_process = subprocess.Popen(XZ_COMPRESS_COMMAND, stdin=pipe, stdout=temp_file, stderr=error_file)
             _send_pickle_to_xz(obj, xz_process)
-            _raise_if_xz_failed(xz_process, error_file, target_path, cause=None)
-        os.replace(temp_path, target_path)
+            _raise_if_xz_failed(xz_process, error_file, resolved_path, cause=None)
+        os.replace(temp_path, resolved_path)
     finally:
         temp_path.unlink(missing_ok=True)
 
 
-def read_compressed_pickle(source_path: Path) -> object:
+def read_compressed_pickle(source_path: Optional[str] = None) -> object:
     """Load an object from an xz-compressed pickle file.
 
     xz decompresses to a pipe and the object is unpickled from that pipe
@@ -139,6 +157,7 @@ def read_compressed_pickle(source_path: Path) -> object:
 
     Args:
         source_path: Path of the compressed file to read.
+            DEFAULT_PICKLE_PATH is used when it is None.
     Returns:
         The stored object.
     Raises:
@@ -146,13 +165,14 @@ def read_compressed_pickle(source_path: Path) -> object:
         pickle.UnpicklingError: If the decompressed data is not exactly one pickled object.
         EOFError: If the decompressed data is empty.
     """
-    command = XZ_DECOMPRESS_COMMAND + [str(source_path)]
+    resolved_path = _resolve_path(source_path)
+    command = XZ_DECOMPRESS_COMMAND + [str(resolved_path)]
     with tempfile.TemporaryFile() as error_file:
         xz_process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=error_file)
         try:
             obj = _receive_pickle_from_xz(xz_process)
         except (EOFError, pickle.UnpicklingError) as error:
-            _raise_if_xz_failed(xz_process, error_file, source_path, cause=error)
+            _raise_if_xz_failed(xz_process, error_file, resolved_path, cause=error)
             raise
-        _raise_if_xz_failed(xz_process, error_file, source_path, cause=None)
+        _raise_if_xz_failed(xz_process, error_file, resolved_path, cause=None)
     return obj
