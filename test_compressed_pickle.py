@@ -164,15 +164,28 @@ def test_saved_file_passes_the_xz_integrity_test(tmp_path):
     assert subprocess.run(["xz", "--test", str(tmp_path / SAMPLE_FILE_NAME)]).returncode == 0
 
 
-def test_save_rejects_a_file_that_fails_the_integrity_test(tmp_path, monkeypatch):
+def test_save_returns_true_when_the_file_is_written_and_verified(tmp_path):
+    assert save_obj(build_sample("a"), str(tmp_path)) is True
+
+
+def test_save_returns_false_and_keeps_the_previous_file_when_verification_fails(tmp_path, monkeypatch, capsys):
     save_obj(build_sample("old"), str(tmp_path))
     truncating_command = ["sh", "-c", "xz --compress --stdout | head -c 100"]
     monkeypatch.setattr(compressed_pickle, "XZ_COMPRESS_COMMAND", truncating_command)
-    with pytest.raises(XzCommandError, match="Unexpected end of input"):
-        save_obj(build_sample("new", row_count=200000), str(tmp_path))
+    assert save_obj(build_sample("new", row_count=200000), str(tmp_path)) is False
     monkeypatch.undo()
+    reported = capsys.readouterr().err
+    assert SAMPLE_FILE_NAME in reported
+    assert "Unexpected end of input" in reported
     assert load_obj(SAMPLE_FILE_NAME, str(tmp_path)) == build_sample("old")
     assert list_temp_files(tmp_path) == []
+
+
+def test_save_raises_when_the_xz_command_itself_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(compressed_pickle, "XZ_COMPRESS_COMMAND", ["xz", "--no-such-option"])
+    with pytest.raises(XzCommandError):
+        save_obj(build_sample("a"), str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_load_skips_a_truncated_file_and_records_the_xz_message(tmp_path, capsys):

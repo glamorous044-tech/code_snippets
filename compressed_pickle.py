@@ -25,7 +25,7 @@ DEFAULT_LOAD_DIR = "."
 
 
 class XzCommandError(RuntimeError):
-    """The xz command exited with an error while writing, testing or reading a file."""
+    """The xz command exited with an error while writing or reading a file."""
 
 
 
@@ -134,22 +134,23 @@ def _receive_pickle_from_xz(xz_process):
         xz_process.wait()
 
 
-def _verify_xz_file(path):
-    """Run the xz integrity test on a file and raise if the file fails it.
+def _get_integrity_fault(path):
+    """Run the xz integrity test on a file and describe the fault if the file fails it.
 
     The test decompresses the whole file and discards the output, so it
     catches a file that was cut short or corrupted while it was written.
 
     Args:
         path (pathlib.Path): Compressed file to test.
-    Raises:
-        XzCommandError: If the file fails the test.
+    Returns:
+        str: What xz reported, or None if the file passed the test.
     """
     command = XZ_TEST_COMMAND + [str(path)]
-    with tempfile.TemporaryFile() as error_file:
-        xz_process = subprocess.Popen(command, stderr=error_file)
-        xz_process.wait()
-        _raise_if_xz_failed(xz_process, error_file, path, cause=None)
+    completed = subprocess.run(command, stderr=subprocess.PIPE)
+    if completed.returncode == 0:
+        return None
+    error_text = completed.stderr.decode(errors="replace").strip()
+    return f"xz exited with status {completed.returncode}: {error_text}"
 
 
 def _load_obj_strictly(source_path):
@@ -197,15 +198,22 @@ def save_obj(obj, save_dir=None):
     target's directory because a rename is only atomic within one
     filesystem. Its unique name keeps simultaneous writers from
     colliding. On any failure the temporary file is removed and an
-    existing target is left untouched.
+    existing target is left untouched. The result of the integrity test
+    is returned as a Boolean, and a failed test is also reported with
+    one line on standard error. Every other failure raises, because it
+    is a fault of the object, the directory or the xz command and not of
+    the written file.
 
     Args:
         obj (object): Object to save. It must be picklable and have a filename attribute.
         save_dir (str, optional): Directory to save into. DEFAULT_SAVE_DIR
             is used when it is None.
+    Returns:
+        bool: True if the file was written and passed the integrity test.
+            False if it failed the test, in which case nothing was replaced.
     Raises:
         ValueError: If the object has no usable filename attribute.
-        XzCommandError: If xz exits with an error or the written file fails the integrity test.
+        XzCommandError: If xz exits with an error while compressing.
     """
     target_path = _resolve_directory(save_dir, DEFAULT_SAVE_DIR) / _get_file_name(obj)
     temp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.tmp")
@@ -215,10 +223,14 @@ def save_obj(obj, save_dir=None):
             xz_process = subprocess.Popen(XZ_COMPRESS_COMMAND, stdin=pipe, stdout=temp_file, stderr=error_file)
             _send_pickle_to_xz(obj, xz_process)
             _raise_if_xz_failed(xz_process, error_file, target_path, cause=None)
-        _verify_xz_file(temp_path)
-        os.replace(temp_path, target_path)
+        fault = _get_integrity_fault(temp_path)
+        if fault is None:
+            os.replace(temp_path, target_path)
     finally:
         temp_path.unlink(missing_ok=True)
+    if fault is not None:
+        print(f"Could not save {target_path}: the new file failed the integrity test: {fault}", file=sys.stderr)
+    return fault is None
 
 
 def load_obj(file_name, load_dir=None):
