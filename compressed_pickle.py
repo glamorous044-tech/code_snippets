@@ -7,6 +7,7 @@ uncompressed copy is written to disk or held in memory. POSIX only.
 """
 
 import contextlib
+import logging
 import os
 import pickle
 import signal
@@ -17,13 +18,19 @@ from pathlib import Path
 
 XZ_COMPRESS_COMMAND = ["xz", "--compress", "--stdout", "--threads=0"]
 XZ_DECOMPRESS_COMMAND = ["xz", "--decompress", "--stdout"]
+XZ_TEST_COMMAND = ["xz", "--test"]
 XZ_ACCEPTED_EXIT_STATUSES = (0, -signal.SIGPIPE)
 DEFAULT_SAVE_DIR = "."
 DEFAULT_LOAD_DIR = "."
 
+LOGGER = logging.getLogger(__name__)
+
 
 class XzCommandError(RuntimeError):
-    """The xz command exited with an error while writing or reading a file."""
+    """The xz command exited with an error while writing, testing or reading a file."""
+
+
+DAMAGED_FILE_ERRORS = (XzCommandError, pickle.UnpicklingError, EOFError)
 
 
 def _resolve_directory(given_dir, default_dir):
@@ -131,56 +138,34 @@ def _receive_pickle_from_xz(xz_process):
         xz_process.wait()
 
 
-def save_obj(obj, save_dir=None):
-    """Pickle an object and save it as an xz-compressed file named by the object.
+def _verify_xz_file(path):
+    """Run the xz integrity test on a file and raise if the file fails it.
 
-    The file name is the object's filename attribute and the file is
-    placed in the directory. The pickle is streamed into xz, and xz
-    writes to a uniquely named temporary file beside the target. The call
-    returns only after xz has exited. The temporary file is renamed onto
-    the target only if xz succeeded, and the rename is atomic, so a
-    reader sees either the previous file or the complete new one and
-    never a partial file. The temporary file is in the target's directory
-    because a rename is only atomic within one filesystem. Its unique
-    name keeps simultaneous writers from colliding. On any failure the
-    temporary file is removed and an existing target is left untouched.
+    The test decompresses the whole file and discards the output, so it
+    catches a file that was cut short or corrupted while it was written.
 
     Args:
-        obj (object): Object to save. It must be picklable and have a filename attribute.
-        save_dir (str, optional): Directory to save into. DEFAULT_SAVE_DIR
-            is used when it is None.
+        path (pathlib.Path): Compressed file to test.
     Raises:
-        ValueError: If the object has no usable filename attribute.
-        XzCommandError: If xz exits with an error.
+        XzCommandError: If the file fails the test.
     """
-    target_path = _resolve_directory(save_dir, DEFAULT_SAVE_DIR) / _get_file_name(obj)
-    temp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with open(temp_path, "wb") as temp_file, tempfile.TemporaryFile() as error_file:
-            pipe = subprocess.PIPE
-            xz_process = subprocess.Popen(XZ_COMPRESS_COMMAND, stdin=pipe, stdout=temp_file, stderr=error_file)
-            _send_pickle_to_xz(obj, xz_process)
-            _raise_if_xz_failed(xz_process, error_file, target_path, cause=None)
-        os.replace(temp_path, target_path)
-    finally:
-        temp_path.unlink(missing_ok=True)
+    command = XZ_TEST_COMMAND + [str(path)]
+    with tempfile.TemporaryFile() as error_file:
+        xz_process = subprocess.Popen(command, stderr=error_file)
+        xz_process.wait()
+        _raise_if_xz_failed(xz_process, error_file, path, cause=None)
 
 
-def load_obj(file_name, load_dir=None):
-    """Load an object from an xz-compressed pickle file in a directory.
+def _load_obj_strictly(source_path):
+    """Load an object from an xz-compressed pickle file, raising on any failure.
 
     xz decompresses to a pipe and the object is unpickled from that pipe
-    as the data arrives. The file on disk is never changed, so any number
-    of readers can use it at once. When unpickling fails because xz
-    failed, for example on a truncated file, the xz error is raised with
-    the pickle error as its cause, because the xz message names the real
-    problem. Only load files from a trusted source: unpickling can run
-    code contained in the file.
+    as the data arrives. When unpickling fails because xz failed, for
+    example on a truncated file, the xz error is raised with the pickle
+    error as its cause, because the xz message names the real problem.
 
     Args:
-        file_name (str): Name of the compressed file, as in the object's filename attribute.
-        load_dir (str, optional): Directory that holds the file.
-            DEFAULT_LOAD_DIR is used when it is None.
+        source_path (pathlib.Path): Compressed file to read.
     Returns:
         object: The stored object.
     Raises:
@@ -188,7 +173,6 @@ def load_obj(file_name, load_dir=None):
         pickle.UnpicklingError: If the decompressed data is not exactly one pickled object.
         EOFError: If the decompressed data is empty.
     """
-    source_path = _resolve_directory(load_dir, DEFAULT_LOAD_DIR) / file_name
     command = XZ_DECOMPRESS_COMMAND + [str(source_path)]
     with tempfile.TemporaryFile() as error_file:
         xz_process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=error_file)
@@ -199,3 +183,78 @@ def load_obj(file_name, load_dir=None):
             raise
         _raise_if_xz_failed(xz_process, error_file, source_path, cause=None)
     return obj
+
+
+def save_obj(obj, save_dir=None):
+    """Pickle an object and save it as an xz-compressed file named by the object.
+
+    The file name is the object's filename attribute and the file is
+    placed in the directory. The pickle is streamed into xz, and xz
+    writes to a uniquely named temporary file beside the target. The call
+    returns only after xz has exited. The temporary file then has to pass
+    the xz integrity test, so a file that was cut short never becomes the
+    target. This costs one extra decompression of every file, which is
+    much faster than the compression. The temporary file is renamed onto
+    the target only if xz and the test succeeded, and the rename is
+    atomic, so a reader sees either the previous file or the complete
+    new one and never a partial file. The temporary file is in the
+    target's directory because a rename is only atomic within one
+    filesystem. Its unique name keeps simultaneous writers from
+    colliding. On any failure the temporary file is removed and an
+    existing target is left untouched.
+
+    Args:
+        obj (object): Object to save. It must be picklable and have a filename attribute.
+        save_dir (str, optional): Directory to save into. DEFAULT_SAVE_DIR
+            is used when it is None.
+    Raises:
+        ValueError: If the object has no usable filename attribute.
+        XzCommandError: If xz exits with an error or the written file fails the integrity test.
+    """
+    target_path = _resolve_directory(save_dir, DEFAULT_SAVE_DIR) / _get_file_name(obj)
+    temp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(temp_path, "wb") as temp_file, tempfile.TemporaryFile() as error_file:
+            pipe = subprocess.PIPE
+            xz_process = subprocess.Popen(XZ_COMPRESS_COMMAND, stdin=pipe, stdout=temp_file, stderr=error_file)
+            _send_pickle_to_xz(obj, xz_process)
+            _raise_if_xz_failed(xz_process, error_file, target_path, cause=None)
+        _verify_xz_file(temp_path)
+        os.replace(temp_path, target_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def load_obj(file_name, load_dir=None):
+    """Load an object from an xz-compressed pickle file, skipping a damaged file.
+
+    The file on disk is never changed, so any number of readers can use
+    it at once. A damaged file does not stop the caller: it is recorded
+    with a warning in the log and None is returned, so a run over many
+    files keeps going. A file is damaged when xz cannot decompress it,
+    for example because it was cut short, or when the decompressed data
+    is not exactly one pickled object. A missing file is not treated as
+    damaged and raises, because skipping it would hide a wrong directory
+    or file name. Other errors, such as a class that cannot be imported,
+    also raise, because they are not a fault of the file. The caller
+    must check for None, which also means a stored None cannot be told
+    apart from a skipped file. Only load files from a trusted source:
+    unpickling can run code contained in the file.
+
+    Args:
+        file_name (str): Name of the compressed file, as in the object's filename attribute.
+        load_dir (str, optional): Directory that holds the file.
+            DEFAULT_LOAD_DIR is used when it is None.
+    Returns:
+        object: The stored object, or None if the file is damaged.
+    Raises:
+        FileNotFoundError: If the file does not exist.
+    """
+    source_path = _resolve_directory(load_dir, DEFAULT_LOAD_DIR) / file_name
+    if not source_path.is_file():
+        raise FileNotFoundError(f"No file to load at {source_path}")
+    try:
+        return _load_obj_strictly(source_path)
+    except DAMAGED_FILE_ERRORS as error:
+        LOGGER.warning("Skipped damaged file %s: %s", source_path, error)
+        return None

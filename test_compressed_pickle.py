@@ -1,8 +1,10 @@
 """Tests for compressed_pickle."""
 
+import logging
 import lzma
 import pickle
 import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -111,7 +113,7 @@ def test_save_and_load_defaults_are_separate_directories(tmp_path, monkeypatch):
     monkeypatch.setattr(compressed_pickle, "DEFAULT_LOAD_DIR", str(load_directory))
     save_obj(build_sample("a"))
     assert (save_directory / SAMPLE_FILE_NAME).exists()
-    with pytest.raises(XzCommandError, match="No such file"):
+    with pytest.raises(FileNotFoundError):
         load_obj(SAMPLE_FILE_NAME)
 
 
@@ -164,42 +166,81 @@ def test_saved_file_passes_the_xz_integrity_test(tmp_path):
     assert subprocess.run(["xz", "--test", str(tmp_path / SAMPLE_FILE_NAME)]).returncode == 0
 
 
-def test_load_rejects_a_truncated_file_with_the_xz_message(tmp_path):
+def test_save_rejects_a_file_that_fails_the_integrity_test(tmp_path, monkeypatch):
+    save_obj(build_sample("old"), str(tmp_path))
+    truncating_command = ["sh", "-c", "xz --compress --stdout | head -c 100"]
+    monkeypatch.setattr(compressed_pickle, "XZ_COMPRESS_COMMAND", truncating_command)
+    with pytest.raises(XzCommandError, match="Unexpected end of input"):
+        save_obj(build_sample("new", row_count=200000), str(tmp_path))
+    monkeypatch.undo()
+    assert load_obj(SAMPLE_FILE_NAME, str(tmp_path)) == build_sample("old")
+    assert list_temp_files(tmp_path) == []
+
+
+def test_load_skips_a_truncated_file_and_records_the_xz_message(tmp_path, caplog):
     save_obj(build_sample("a", row_count=200000), str(tmp_path))
     complete_bytes = (tmp_path / SAMPLE_FILE_NAME).read_bytes()
     (tmp_path / "truncated.pkl.xz").write_bytes(complete_bytes[: len(complete_bytes) // 2])
-    with pytest.raises(XzCommandError, match="Unexpected end of input"):
-        load_obj("truncated.pkl.xz", str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj("truncated.pkl.xz", str(tmp_path)) is None
+    assert "truncated.pkl.xz" in caplog.text
+    assert "Unexpected end of input" in caplog.text
 
 
-def test_load_rejects_a_file_that_is_not_xz(tmp_path):
+def test_load_skips_a_file_that_is_not_xz(tmp_path, caplog):
     (tmp_path / "plain.pkl.xz").write_bytes(pickle.dumps(build_sample("a")))
-    with pytest.raises(XzCommandError, match="File format not recognized"):
-        load_obj("plain.pkl.xz", str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj("plain.pkl.xz", str(tmp_path)) is None
+    assert "File format not recognized" in caplog.text
 
 
-def test_load_rejects_a_missing_file(tmp_path):
-    with pytest.raises(XzCommandError, match="No such file"):
+def test_load_skips_an_empty_xz_file(tmp_path, caplog):
+    (tmp_path / "empty.pkl.xz").write_bytes(lzma.compress(b""))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj("empty.pkl.xz", str(tmp_path)) is None
+    assert "empty.pkl.xz" in caplog.text
+
+
+def test_load_skips_a_complete_xz_file_that_holds_a_truncated_pickle(tmp_path, caplog):
+    one_pickle = pickle.dumps(build_sample("a"))
+    (tmp_path / "short.pkl.xz").write_bytes(lzma.compress(one_pickle[: len(one_pickle) // 2]))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj("short.pkl.xz", str(tmp_path)) is None
+    assert "short.pkl.xz" in caplog.text
+
+
+def test_load_skips_xz_content_that_is_not_a_pickle(tmp_path, caplog):
+    (tmp_path / "text.pkl.xz").write_bytes(lzma.compress(b"this is not a pickle " * 100000))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj("text.pkl.xz", str(tmp_path)) is None
+    assert "text.pkl.xz" in caplog.text
+
+
+def test_load_skips_a_file_with_data_after_the_pickled_object(tmp_path, caplog):
+    one_pickle = pickle.dumps(build_sample("a"))
+    (tmp_path / "doubled.pkl.xz").write_bytes(lzma.compress(one_pickle + one_pickle))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj("doubled.pkl.xz", str(tmp_path)) is None
+    assert "after the end" in caplog.text
+
+
+def test_load_records_nothing_for_an_intact_file(tmp_path, caplog):
+    save_obj(build_sample("a"), str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        assert load_obj(SAMPLE_FILE_NAME, str(tmp_path)) == build_sample("a")
+    assert caplog.text == ""
+
+
+def test_load_raises_for_a_missing_file_instead_of_skipping_it(tmp_path):
+    with pytest.raises(FileNotFoundError, match="missing.pkl.xz"):
         load_obj("missing.pkl.xz", str(tmp_path))
 
 
-def test_load_rejects_an_empty_xz_file(tmp_path):
-    (tmp_path / "empty.pkl.xz").write_bytes(lzma.compress(b""))
-    with pytest.raises(EOFError):
-        load_obj("empty.pkl.xz", str(tmp_path))
-
-
-def test_load_rejects_xz_content_that_is_not_a_pickle(tmp_path):
-    (tmp_path / "text.pkl.xz").write_bytes(lzma.compress(b"this is not a pickle " * 100000))
-    with pytest.raises(pickle.UnpicklingError):
-        load_obj("text.pkl.xz", str(tmp_path))
-
-
-def test_load_rejects_data_after_the_pickled_object(tmp_path):
-    one_pickle = pickle.dumps(build_sample("a"))
-    (tmp_path / "doubled.pkl.xz").write_bytes(lzma.compress(one_pickle + one_pickle))
-    with pytest.raises(pickle.UnpicklingError, match="after the end"):
-        load_obj("doubled.pkl.xz", str(tmp_path))
+def test_load_raises_when_the_class_of_the_object_cannot_be_found(tmp_path, monkeypatch):
+    save_obj(build_sample("a"), str(tmp_path))
+    monkeypatch.delattr(sys.modules[__name__], "NamedSample")
+    with pytest.raises(AttributeError):
+        load_obj(SAMPLE_FILE_NAME, str(tmp_path))
 
 
 def test_saved_file_is_readable_by_the_lzma_module(tmp_path):
