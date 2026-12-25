@@ -1,7 +1,8 @@
 """Calendar widget for Dash that selects days, weeks, months and years.
 
-Copy this file into the app and import calendar_widget at the top of the
-app, so that its callbacks are registered before the first page is served:
+Copy this file into the app, in any folder, and import calendar_widget at
+the top of a module that loads when the app starts, so that its callbacks
+are registered before the first page is served:
 
     from date_calendar import calendar_widget, get_dates_id
 
@@ -36,6 +37,11 @@ itself in the browser, so no callback has to build it again for another
 month or after a click. A calendar that is built again starts with nothing
 selected.
 
+The calendar says that it is loading until the browser has drawn it. If it
+stays that way, its browser code is not running: either this file was first
+imported after the app had started, or clientside callbacks do not work in
+the app.
+
 The colors are in COLORS. page is the background, which also marks the days
 that are not available. available and other-month mark the days that can be
 selected, in the month shown and next to it. selected marks the dates that
@@ -60,6 +66,11 @@ COLORS = {
     "text": "#ffffff",
 }
 WEEK_ZERO = "1980-01-06"
+WAITING_TEXT = "Loading the calendar..."
+WAITING_HINT = (
+    "If this text stays, the browser code of the calendar is not running. Import date_calendar when the app "
+    "starts, and check that clientside callbacks work in this app."
+)
 
 STYLE_SHEET = ".date-calendar { " + " ".join(f"--dc-{name}: {color};" for name, color in COLORS.items()) + " }" + """
 .date-calendar { box-sizing: border-box; width: 22em; max-width: 100%; padding: 0.6em; background: var(--dc-page);
@@ -218,15 +229,16 @@ SETUP_SCRIPT = """
         });
 """
 
-CALENDAR_SCRIPT = """function(clicks, state, limits, drawn) {
+CALENDAR_SCRIPT = """function(clicks, state, limits, body) {
     const same = window.dash_clientside.no_update;
+    const isDrawn = Array.isArray(body);
     if (!window.dateCalendar) {
         window.dateCalendar = {queue: {}};
         SETUP_SCRIPT
     }
-    const steps = (drawn && window.dateCalendar.queue[state.name]) || [];
+    const steps = (isDrawn && window.dateCalendar.queue[state.name]) || [];
     window.dateCalendar.queue[state.name] = [];
-    if (drawn && !steps.length) {
+    if (isDrawn && !steps.length) {
         return [same, same];
     }
 
@@ -432,6 +444,10 @@ def calendar_widget(month, year, min_date, max_date, doc_link, dates, name="cale
     first one cannot do that, because it also runs when the page loads, and
     Dash would then skip the app's own callbacks on the dates at that time.
 
+    Until the first callback has run, the calendar holds a line that says it
+    is loading. The line stays when that callback never runs, so that this
+    shows on the page and not as an empty space.
+
     Args:
         month (int, optional): Month shown first, from 1 to 12. The month of
             the last available day is shown when month or year is None.
@@ -476,12 +492,13 @@ def calendar_widget(month, year, min_date, max_date, doc_link, dates, name="cale
     limits["doc"] = doc_link or None
     shown = None if month is None or year is None else f"{int(year):04d}-{int(month):02d}"
     state = {"name": name, "month": shown, "panel": None, "dates": []}
+    waiting = html.Div(WAITING_TEXT, className="dc-waiting", title=WAITING_HINT)
     parts = [
         dcc.Store(id=get_dates_id(name), data=[]),
         dcc.Store(id=_build_id("state", name), data=state),
         dcc.Store(id=_build_id("limits", name), data=limits),
         html.Button(id=_build_id("trigger", name), className="dc-trigger", style={"display": "none"}),
-        html.Div(id=_build_id("body", name)),
+        html.Div(waiting, id=_build_id("body", name)),
     ]
     return html.Div(parts, className="date-calendar", style=style, **{"data-calendar": name})
 

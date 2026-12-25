@@ -105,7 +105,7 @@ const describe = (screen) => {
 process.stdout.write(JSON.stringify(users.map((user) => {
     clock = user.clock;
     window.dateCalendar.queue[user.state.name] = user.stale || [];
-    const start = update({dates: [], state: user.state, limits: user.limits, body: undefined}, []);
+    const start = update({dates: [], state: user.state, limits: user.limits, body: user.body}, []);
     return describe(user.clicks.reduce(click, start));
 })));
 """
@@ -122,6 +122,12 @@ def get_data(calendar_component, part):
     """Get the data that one store of a calendar starts with."""
     stores = list_components(calendar_component)
     return next(store.data for store in stores if getattr(store, "id", {}).get("part") == part)
+
+
+def get_body(calendar_component):
+    """Get what the body of a calendar holds before the browser draws it."""
+    parts = list_components(calendar_component)
+    return next(part.children for part in parts if getattr(part, "id", {}).get("part") == "body")
 
 
 def list_days(first, last):
@@ -160,6 +166,7 @@ def use_calendars(users, time_zone="UTC"):
         request = {"clicks": user["clicks"], "clock": user.get("clock", f"{TODAY}T12:00:00")}
         request["stale"] = user.get("stale")
         request["state"], request["limits"] = get_data(component, "state"), get_data(component, "limits")
+        request["body"] = get_body(component).to_plotly_json()
         requests.append(request)
     scripts = {"calendarScript": date_calendar.CALENDAR_SCRIPT, "datesScript": date_calendar.DATES_SCRIPT}
     scripts["users"] = requests
@@ -575,6 +582,12 @@ def test_week_of_a_clock_change_has_seven_days(sunday):
     assert screen["dates"] == list_days(sunday, datetime.date.fromisoformat(sunday) + datetime.timedelta(days=6))
 
 
+def test_calendar_says_that_it_is_loading_until_the_browser_draws_it():
+    waiting = get_body(calendar_widget(12, 2026, None, None, None, []))
+    assert waiting.children == date_calendar.WAITING_TEXT == "Loading the calendar..."
+    assert "clientside callbacks" in waiting.title and "Import date_calendar when the app starts" in waiting.title
+
+
 def test_available_dates_are_sorted_and_listed_once():
     days = [datetime.datetime(2026, 12, 4, 8, 30), "2026-12-01", datetime.date(2026, 12, 2), "2026-12-01"]
     limits = get_data(calendar_widget(12, 2026, None, None, None, iter(days), week_zero=WEEK_ZERO), "limits")
@@ -633,14 +646,14 @@ def test_two_calendars_share_no_id():
     components = []
     for name in ["search", "compare"]:
         components += list_components(calendar_widget(12, 2026, None, None, None, [], name=name))
-    ids = [json.dumps(component.id, sort_keys=True) for component in components if hasattr(component, "id")]
+    ids = [json.dumps(component.id, sort_keys=True) for component in components if getattr(component, "id", None)]
     assert len(ids) == 2 * 5
     assert len(set(ids)) == len(ids)
 
 
 def test_every_id_of_a_calendar_holds_the_widget_and_the_name_of_the_calendar():
     components = list_components(calendar_widget(12, 2026, None, None, None, [], name="search"))
-    ids = [component.id for component in components if hasattr(component, "id")]
+    ids = [component.id for component in components if getattr(component, "id", None)]
     assert len(ids) == 5
     assert all((one["widget"], one["calendar"]) == ("date-calendar", "search") for one in ids)
     assert sorted(one["part"] for one in ids) == ["body", "dates", "limits", "state", "trigger"]
