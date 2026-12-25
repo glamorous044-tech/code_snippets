@@ -20,8 +20,10 @@ What the calendar does:
 - The i button explains the calendar. With a doc_link it opens that address
   in its place.
 
-Only the days given to calendar_widget as available can be selected. The
-example leaves three days of October 2024 out of them.
+Only the days given to calendar_widget as available can be selected. Here
+they run from FIRST_DAY to LAST_DAY, without three days of October 2024.
+The months and years that can be shown run from FIRST_DAY to LAST_DAY too,
+so the year in the title lists 2022 to 2024.
 
 Every id holds APP_NAME, so that no id can clash with one from another part
 of an app. Use a name of the app's own in its place.
@@ -34,7 +36,7 @@ from dash import Dash, Input, Output, html
 from date_calendar import calendar_widget, get_dates_id
 
 APP_NAME = "calendar-example"
-FIRST_DAY = datetime.date(2024, 3, 1)
+FIRST_DAY = datetime.date(2022, 11, 15)
 LAST_DAY = datetime.date(2024, 10, 24)
 MISSING_DAYS = {"2024-10-09", "2024-10-10", "2024-10-11"}
 

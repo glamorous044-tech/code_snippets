@@ -40,8 +40,8 @@ def ask_for_text(dates):
 
 def test_available_days_run_from_the_first_to_the_last_day_without_the_missing_ones():
     days = list_available_days()
-    assert (days[0], days[-1]) == ("2024-03-01", "2024-10-24")
-    assert len(days) == 238 - 3
+    assert (days[0], days[-1]) == ("2022-11-15", "2024-10-24")
+    assert len(days) == 710 - 3
     assert days == sorted(set(days))
     assert not date_calendar_example.MISSING_DAYS.intersection(days)
 
