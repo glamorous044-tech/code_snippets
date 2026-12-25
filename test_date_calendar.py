@@ -10,9 +10,10 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
-from dash import Dash, html
+from dash import html
 
 import date_calendar
 from date_calendar import calendar_widget, get_dates_id
@@ -686,13 +687,38 @@ def test_dates_are_read_from_the_id_of_the_calendar():
     assert built.children[0].data == []
 
 
+HOST_SCRIPT = """
+import json
+import sys
+
+from dash import Dash, html
+
+sys.path.insert(0, sys.argv[1])
+import date_calendar
+
+app = Dash("host")
+widget = date_calendar.calendar_widget(12, 2026, None, None, None, ["2026-12-01"])
+app.layout = html.Div([html.Div(id="day"), widget])
+client = app.server.test_client()
+page = client.get("/").get_data(as_text=True)
+callbacks = client.get("/_dash-dependencies").get_json()
+served = {
+    "has_calendar_script": date_calendar.CALENDAR_SCRIPT in page,
+    "has_dates_script": date_calendar.DATES_SCRIPT in page,
+    "is_clientside": [bool(callback["clientside_function"]) for callback in callbacks],
+}
+print(json.dumps(served))
+"""
+
+
 def test_app_serves_the_calendar_and_its_callbacks():
-    app = Dash("host")
-    app.layout = html.Div([html.Div(id="day"), calendar_widget(12, 2026, None, None, None, ["2026-12-01"])])
-    client = app.server.test_client()
-    page = client.get("/").get_data(as_text=True)
-    callbacks = client.get("/_dash-dependencies").get_json()
-    assert date_calendar.CALENDAR_SCRIPT in page and date_calendar.DATES_SCRIPT in page
-    assert [bool(callback["clientside_function"]) for callback in callbacks] == [True, True]
+    # Dash gives the callbacks that a module registers to the first app that is served in a process. The app is
+    # built in a process of its own, so that the test does not depend on which apps other tests served before it.
+    folder = os.path.dirname(os.path.abspath(__file__))
+    options = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "encoding": "utf-8", "timeout": 120}
+    finished = subprocess.run([sys.executable, "-c", HOST_SCRIPT, folder], **options)
+    assert finished.returncode == 0, finished.stderr
+    served = json.loads(finished.stdout.splitlines()[-1])
+    assert served == {"has_calendar_script": True, "has_dates_script": True, "is_clientside": [True, True]}
     for color in date_calendar.COLORS.values():
         assert color in date_calendar.CALENDAR_SCRIPT
