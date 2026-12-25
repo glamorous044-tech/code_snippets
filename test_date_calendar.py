@@ -638,6 +638,14 @@ def test_two_calendars_share_no_id():
     assert len(set(ids)) == len(ids)
 
 
+def test_every_id_of_a_calendar_holds_the_widget_and_the_name_of_the_calendar():
+    components = list_components(calendar_widget(12, 2026, None, None, None, [], name="search"))
+    ids = [component.id for component in components if hasattr(component, "id")]
+    assert len(ids) == 5
+    assert all((one["widget"], one["calendar"]) == ("date-calendar", "search") for one in ids)
+    assert sorted(one["part"] for one in ids) == ["body", "dates", "limits", "state", "trigger"]
+
+
 def test_dates_are_read_from_the_id_of_the_calendar():
     built = calendar_widget(12, 2026, None, None, None, [])
     named = calendar_widget(12, 2026, None, None, None, [], name="search")

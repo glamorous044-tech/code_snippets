@@ -8,15 +8,15 @@ app, so that its callbacks are registered before the first page is served:
     days = ["2026-12-01", "2026-12-02", "2026-12-04"]
 
     app.layout = html.Div([
-        calendar_widget(12, 2026, "2026-12-01", "2026-12-31", "/docs/search.html", days),
+        calendar_widget(12, 2026, "2026-12-01", "2026-12-31", "/docs/search.html", days, name="search"),
         html.Button("Search", id="search-button"),
-        html.Div(id="results"),
+        html.Div(id="search-results"),
     ])
 
     @app.callback(
-        Output("results", "children"),
+        Output("search-results", "children"),
         Input("search-button", "n_clicks"),
-        State(get_dates_id(), "data"),
+        State(get_dates_id("search"), "data"),
     )
     def show_results(n_clicks, dates):
         return ", ".join(dates)
@@ -24,6 +24,12 @@ app, so that its callbacks are registered before the first page is served:
 dates is a sorted list of yyyy-mm-dd strings, and is empty when nothing is
 selected. The app can read it but must not use it as an Output, because the
 widget's own callback already writes it.
+
+Every id of a calendar is a dictionary that holds the name of the widget and
+the name given to that calendar, "search" above. Give each calendar a name
+that is specific to the app, so that its ids cannot clash with those of
+another calendar. An id of another kind, such as "dates" or "calendar",
+cannot clash with them.
 
 Call calendar_widget once, when the layout is built. The calendar then draws
 itself in the browser, so no callback has to build it again for another
@@ -439,7 +445,8 @@ def calendar_widget(month, year, min_date, max_date, doc_link, dates, name="cale
             tab. The button explains the calendar itself when it is None.
         dates (iterable of str or datetime.date): Days that are available,
             as yyyy-mm-dd, in any order.
-        name (str): Name of this calendar, unique within the app.
+        name (str): Name of this calendar, unique within the app. Every id
+            of the calendar holds it.
         week_zero (str or datetime.date): Sunday on which week 0 starts. The
             week numbers count from there. The default gives GPS weeks.
         style (dict, optional): CSS for the whole calendar. Its fontSize sets
