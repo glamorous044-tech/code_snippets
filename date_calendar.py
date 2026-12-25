@@ -494,7 +494,8 @@ def calendar_widget(month, year, min_date, max_date, doc_link, dates, name="cale
     limits = {"available": available, "min": first_day or ends[0], "max": last_day or ends[-1], "zero": zero}
     if doc_link is not None and not isinstance(doc_link, str):
         kind = type(doc_link).__name__
-        warnings.warn(f"doc_link must be an address as a string. This one is of type {kind}, so it is left out.", stacklevel=2)
+        message = f"doc_link must be an address as a string. This one is of type {kind}, so it is left out."
+        warnings.warn(message, stacklevel=2)
         doc_link = None
     limits["doc"] = doc_link or None
     shown = None if month is None or year is None else f"{int(year):04d}-{int(month):02d}"
