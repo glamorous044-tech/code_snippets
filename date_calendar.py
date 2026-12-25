@@ -2,7 +2,7 @@
 
 Copy this file into the app, in any folder, and import calendar_widget at
 the top of a module that loads when the app starts, so that its callbacks
-are registered before the first page is served:
+are registered before the first page is served::
 
     from date_calendar import calendar_widget, get_dates_id
 
@@ -52,6 +52,7 @@ Needs Dash 2.0 or later and nothing else.
 
 import datetime
 import json
+import warnings
 
 from dash import MATCH, Input, Output, State, clientside_callback, dcc, html
 
@@ -458,7 +459,9 @@ def calendar_widget(month, year, min_date, max_date, doc_link, dates, name="cale
         max_date (str or datetime.date, optional): Last day of the calendar,
             in the same way. It is the last of dates when it is None.
         doc_link (str, optional): Address that the i button opens in a new
-            tab. The button explains the calendar itself when it is None.
+            tab. The button explains the calendar itself when it is None. A
+            value that is not a string is left out with a warning, because
+            it cannot be an address.
         dates (iterable of str or datetime.date): Days that are available,
             as yyyy-mm-dd, in any order.
         name (str): Name of this calendar, unique within the app. Every id
@@ -489,6 +492,10 @@ def calendar_widget(month, year, min_date, max_date, doc_link, dates, name="cale
     available = [day for day in listed if (first_day or day) <= day <= (last_day or day)]
     ends = available or [None]
     limits = {"available": available, "min": first_day or ends[0], "max": last_day or ends[-1], "zero": zero}
+    if doc_link is not None and not isinstance(doc_link, str):
+        kind = type(doc_link).__name__
+        warnings.warn(f"doc_link must be an address as a string. This one is of type {kind}, so it is left out.", stacklevel=2)
+        doc_link = None
     limits["doc"] = doc_link or None
     shown = None if month is None or year is None else f"{int(year):04d}-{int(month):02d}"
     state = {"name": name, "month": shown, "panel": None, "dates": []}

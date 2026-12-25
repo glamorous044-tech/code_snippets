@@ -25,6 +25,14 @@ Items raised while working on this repository and not done yet.
 - Consider storage other than files, such as an object store or a
   database.
 
+## Calendar widget
+
+- The app did not like "the doc string" when the calendar was first
+  tried in it. Find out what it was and fix it. Two likely causes are
+  already handled in `date_calendar.py`: a `doc_link` that is not a
+  string is left out with a warning, and the example in the module
+  docstring is marked as code.
+
 ## Page documentation
 
 - Weekly alerts tab: say which week or weeks the "anomalies per week"

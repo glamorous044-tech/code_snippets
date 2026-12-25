@@ -618,6 +618,25 @@ def test_month_shown_first_and_link_are_passed_to_the_browser():
     assert get_data(calendar_widget(None, None, None, None, "", []), "limits")["doc"] is None
 
 
+@pytest.mark.parametrize("doc_link", [html.A("docs", href="/docs/search.html"), 5, ["/docs/search.html"], b"/docs"])
+def test_doc_link_that_is_not_a_string_is_left_out_with_a_warning(doc_link):
+    with pytest.warns(UserWarning, match="doc_link must be an address as a string"):
+        built = calendar_widget(12, 2026, None, None, doc_link, [])
+    assert get_data(built, "limits")["doc"] is None
+
+
+def test_doc_link_that_is_a_string_gives_no_warning(recwarn):
+    for doc_link in ["/docs/search.html", "", None]:
+        calendar_widget(12, 2026, None, None, doc_link, [])
+    assert [str(warning.message) for warning in recwarn if "doc_link" in str(warning.message)] == []
+
+
+def test_module_docstring_marks_its_example_as_code():
+    before, example = date_calendar.__doc__.split("::\n", 1)
+    assert before.endswith("before the first page is served")
+    assert example.startswith("\n    from date_calendar import calendar_widget, get_dates_id\n")
+
+
 @pytest.mark.parametrize("arguments", [
     (12, 2026, "12/23/2026", None, None, []),
     (12, 2026, None, "2026-02-30", None, []),
