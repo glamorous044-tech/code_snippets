@@ -1,8 +1,27 @@
 """Small app that shows the calendar and the dates selected in it.
 
-Run this file and open the address that it prints. Select days, weeks, the
-month or the year, and the line under the calendar lists what is selected.
-The app reads that list from the calendar in show_dates.
+Run this file and open the address that it prints. The list under the
+calendar is what the app receives from it, unchanged: the selected dates as
+yyyy-mm-dd strings, sorted, and an empty list when nothing is selected.
+show_dates reads it. set(dates) turns it into a set, and
+datetime.date.fromisoformat turns one of its strings into a date.
+
+What the calendar does:
+
+- A click on a day selects it, and a second click unselects it.
+- A drag across days selects them. A drag that starts on a selected day
+  unselects them.
+- A click on a week number selects that week, from Sunday to Saturday, and
+  a second click unselects it. The Month and Year buttons do the same for
+  the month and the year shown.
+- Select All Dates selects every available day, and Clear Dates unselects
+  everything.
+- A click on the month or the year in the title shows another one.
+- The i button explains the calendar. With a doc_link it opens that address
+  in its place.
+
+Only the days given to calendar_widget as available can be selected. The
+example leaves three days of October 2024 out of them.
 
 Every id holds APP_NAME, so that no id can clash with one from another part
 of an app. Use a name of the app's own in its place.
@@ -35,22 +54,22 @@ def list_available_days():
 app = Dash(__name__)
 app.layout = html.Div([
     calendar_widget(10, 2024, FIRST_DAY, LAST_DAY, None, list_available_days(), name=APP_NAME),
-    html.P(id=f"{APP_NAME}-selected-dates"),
+    html.P("The app receives this list:"),
+    html.Pre(id=f"{APP_NAME}-selected-dates", style={"whiteSpace": "pre-wrap"}),
 ])
 
 
 @app.callback(Output(f"{APP_NAME}-selected-dates", "children"), Input(get_dates_id(APP_NAME), "data"))
 def show_dates(dates):
-    """Describes the dates that are selected in the calendar.
+    """Shows the selected dates exactly as the calendar gives them.
 
     Args:
-        dates (list of str): Selected dates as yyyy-mm-dd, sorted.
+        dates (list of str): Selected dates as yyyy-mm-dd, sorted. The list
+            is empty when nothing is selected.
     Returns:
-        str: The number of dates, followed by the dates.
+        str: The list as Python writes it.
     """
-    if not dates:
-        return "No dates selected."
-    return f"{len(dates)} selected: " + ", ".join(dates)
+    return repr(dates)
 
 
 if __name__ == "__main__":

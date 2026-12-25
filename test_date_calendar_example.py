@@ -46,9 +46,9 @@ def test_available_days_run_from_the_first_to_the_last_day_without_the_missing_o
     assert not date_calendar_example.MISSING_DAYS.intersection(days)
 
 
-def test_selected_dates_are_counted_and_listed():
-    assert ask_for_text([]) == "No dates selected."
-    assert ask_for_text(["2024-10-01", "2024-10-02"]) == "2 selected: 2024-10-01, 2024-10-02"
+def test_selected_dates_are_shown_as_the_list_that_the_app_receives():
+    assert ask_for_text([]) == "[]"
+    assert ask_for_text(["2024-10-01", "2024-10-02"]) == "['2024-10-01', '2024-10-02']"
 
 
 def test_app_shows_the_calendar_on_the_month_of_the_example():
