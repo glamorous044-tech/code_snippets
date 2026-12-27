@@ -8,11 +8,15 @@ list of ranges is summed up in one line, which lists them when it is clicked.
 The rows
 that are anomalous are colored, and the rows where N is true show N_ICON in
 the N column. A click on View in a row opens a window with that row. The
-file needs date_calendar.py next to it.
+file needs date_calendar.py next to it, and dash-bootstrap-components.
 
-Everything about that window is in one part of this file, which a comment
-marks. There, WINDOW_STYLE and build_window say how the window looks, and
-build_window_content says what it shows for a row.
+The window is a standard dbc.Modal, and everything about it is in one part
+of this file, which a comment marks. There, WINDOW_SIZE and build_window say
+how the window looks, and build_window_content says what it shows for a row.
+
+To put the page into an app that exists, place build_layout() where the page
+goes and call connect_callbacks(app) once. The app needs a Bootstrap style
+sheet, as every page with dbc does.
 
 Two things say which table is searched, and both are near the top:
 
@@ -78,6 +82,7 @@ import traceback
 
 import numpy as np
 import pandas as pd
+import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, State, callback_context, dash_table, dcc, html, no_update
 
 from date_calendar import calendar_widget, get_dates_id
@@ -108,13 +113,14 @@ ERROR_COLOR = "#b00020"
 N_ICON = "\u25cf"
 NOT_SEARCHED = "Nothing has been searched yet. Choose what to search for on the left, and press Search."
 LINK_STYLE = {"color": "#1a5fb4", "textDecoration": "underline", "cursor": "pointer"}
+PAGE_STYLE = {"padding": "12px"}
 SPLIT_STYLE = {"display": "flex", "gap": "24px", "alignItems": "flex-start"}
 LEFT_STYLE = {"flex": "0 0 auto"}
 RIGHT_STYLE = {"flex": "1 1 0", "minWidth": 0}
 FILTER_STYLE = {"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "6px 10px", "margin": "10px 0"}
 WIDE_STYLE = {"gridColumn": "1 / -1"}
 CHECK_STYLE = {"display": "flex", "gap": "18px", "margin": "0 0 10px"}
-BUTTON_STYLE = {"width": "100%", "padding": "8px", "fontSize": "1em"}
+BUTTON_STYLE = {"width": "100%"}
 HEADING_STYLE = {"margin": "14px 0 2px"}
 SUMMARY_STYLE = {
     "display": "flex", "flexWrap": "wrap", "gap": "4px 18px", "padding": "10px 12px", "border": "1px solid #c8ccd0",
@@ -710,18 +716,12 @@ def build_results(rows):
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# The window that a click on View opens. Everything about it is in this part of the file, down to show_row.
-# WINDOW_STYLE and build_window say how it looks, and build_window_content says what it shows for a row.
+# The window that a click on View opens. It is a standard dbc.Modal. Everything about it is in this part of the
+# file, down to show_row. WINDOW_SIZE and build_window say how it looks, and build_window_content says what it
+# shows for a row.
 # ----------------------------------------------------------------------------------------------------------------
+WINDOW_SIZE = "lg"
 HIDDEN = {"display": "none"}
-SHOWN = {
-    "display": "flex", "position": "fixed", "top": 0, "left": 0, "width": "100%", "height": "100%", "zIndex": 1000,
-    "alignItems": "center", "justifyContent": "center", "background": "rgba(0, 0, 0, 0.5)",
-}
-WINDOW_STYLE = {
-    "background": "#fff", "padding": "20px", "minWidth": "260px", "maxWidth": "90vw", "maxHeight": "85vh",
-    "overflowY": "auto",
-}
 
 
 def build_window_content(row):
@@ -729,61 +729,72 @@ def build_window_content(row):
 
     This is the place to change what the window shows. The row comes with
     its values as they are in the table, so a value is read as
-    row["name of the column"]. Anything that Dash can show can be returned:
-    text, a table, a picture or a graph.
+    row["name of the column"]. Anything that Dash can show can go in the
+    body: text, a table, a picture or a graph.
 
     Args:
         row (pandas.Series): The row of sumdf that was clicked.
     Returns:
-        list: What the window shows above its Close button. Here that is a
-            title that names the row by its PN, ST, SL and day, and one line
-            for each column.
+        tuple: The title of the window as text, and what its body shows.
+            Here the title names the row by its PN, ST, SL and day, and the
+            body has one line for each column.
     """
     names = [_show_value(row[COLUMNS[name]]) for name in ["pn", "st", "sl", "date"]]
-    content = [html.H3(" / ".join(str(name) for name in names), style={"marginTop": 0})]
+    body = []
     for column, value in row.items():
         shown = _show_value(value)
-        content.append(html.Div([html.B(f"{column}: "), "" if shown is None else str(shown)]))
-    return content
+        body.append(html.Div([html.B(f"{column}: "), "" if shown is None else str(shown)]))
+    return " / ".join(str(name) for name in names), body
 
 
 def build_window():
-    """Builds the window that a click on View opens. It is hidden until then.
+    """Builds the window that a click on View opens. It is closed until then.
 
-    The window is a box in the middle of the page, over a backdrop that dims
-    the page. WINDOW_STYLE is the look of the box, and SHOWN is the backdrop.
-    The box scrolls when its content is taller than the page. The content
-    comes from build_window_content.
+    The window is the standard modal of dash-bootstrap-components: a header
+    with the title and a cross that closes it, a body, and a footer with a
+    Close button. It also closes with a click outside it and with the Escape
+    key. The body scrolls when it is taller than the page, while the header
+    and the footer stay in view. WINDOW_SIZE is "sm", "lg" or "xl", or None
+    for the size between "sm" and "lg".
 
     Returns:
-        dash.html.Div: The window.
+        dash_bootstrap_components.Modal: The window.
     """
-    content = html.Div(id=f"{APP_NAME}-row")
-    close = html.Button("Close", id=f"{APP_NAME}-close", style={"marginTop": "14px"})
-    return html.Div(html.Div([content, close], style=WINDOW_STYLE), id=f"{APP_NAME}-window", style=HIDDEN)
+    header = dbc.ModalHeader(dbc.ModalTitle(id=f"{APP_NAME}-title"))
+    body = dbc.ModalBody(id=f"{APP_NAME}-row")
+    footer = dbc.ModalFooter(dbc.Button("Close", id=f"{APP_NAME}-close", className="ms-auto"))
+    return dbc.Modal([header, body, footer], id=f"{APP_NAME}-window", is_open=False, size=WINDOW_SIZE,
+                     scrollable=True, centered=True)
 
 
-def show_row(active_cell, n_clicks):
-    """Opens the window for the row whose View was clicked, and closes it again.
+def show_row(active_cell, n_clicks, is_open):
+    """Opens the window for the row whose View was clicked, and unselects the cell when the window closes.
 
-    It is the callback of the table of results and of the Close button. The
-    cell is unselected when the window closes, so that a second click on the
-    same View opens it again and the cell does not stay marked.
+    It is the callback of the table of results, of the Close button and of
+    the window itself. The window also closes with its cross, with a click
+    outside it and with the Escape key, and it reports that here through
+    is_open. However it closes, the cell of the table is unselected, so that
+    a second click on the same View opens the window again and the cell does
+    not stay marked. All of this is one callback, because Dash does not
+    allow two callbacks that set each other off.
 
     Args:
         active_cell (dict): Cell of the DataTable that was clicked, with the
             id of its row and of its column.
         n_clicks (int): Number of clicks on the Close button.
+        is_open (bool): Whether the window is open.
     Returns:
-        tuple: The style of the window, its contents, the cell to make
-            active and the cells to select.
+        tuple: Whether the window is open, its title, what its body shows,
+            the cell of the table to make active and the cells to select.
     """
-    was_closed = callback_context.triggered[0]["prop_id"].startswith(f"{APP_NAME}-close.")
-    if was_closed or not active_cell:
-        return HIDDEN, no_update, None, []
-    if active_cell["column_id"] != "view":
-        return no_update, no_update, no_update, no_update
-    return SHOWN, build_window_content(sumdf.loc[active_cell["row_id"]]), no_update, no_update
+    changed = {one["prop_id"] for one in callback_context.triggered}
+    was_closed = f"{APP_NAME}-close.n_clicks" in changed or (f"{APP_NAME}-window.is_open" in changed and not is_open)
+    if was_closed:
+        return False, no_update, no_update, None, []
+    if f"{APP_NAME}-table.active_cell" in changed and active_cell and active_cell["column_id"] == "view":
+        title, body = build_window_content(sumdf.loc[active_cell["row_id"]])
+        return True, title, body, no_update, no_update
+    return no_update, no_update, no_update, no_update, no_update
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -898,7 +909,9 @@ def build_layout():
 
     The values of the filters, the days of the calendar and the columns to
     sort by are read from sumdf. The calendar opens on the month of the last
-    day that the table has rows for.
+    day that the table has rows for. The results start with an empty table
+    that is not shown, so that the callbacks of the table of results have
+    their table from the start, and an app needs no setting to allow them.
 
     Returns:
         dash.html.Div: The page.
@@ -915,15 +928,17 @@ def build_layout():
     filters.append(build_dropdown("sort", list(sumdf.columns), is_multi=False, label="Sort by", style=WIDE_STYLE))
     checks = []
     for name, label in [("a_search", "Anomalous only"), ("n_search", "N only")]:
-        checks.append(dcc.Checklist(id=f"{APP_NAME}-{name}", options=[{"label": label, "value": "on"}], value=[]))
+        checks.append(dcc.Checklist(id=f"{APP_NAME}-{name}", options=[{"label": label, "value": "on"}], value=[],
+                                    inputStyle={"marginRight": "6px"}))
     calendar = calendar_widget(None, None, None, None, None, list_days(sumdf), name=APP_NAME)
-    button = html.Button("Search", id=f"{APP_NAME}-search_button", style=BUTTON_STYLE)
+    button = dbc.Button("Search", id=f"{APP_NAME}-search_button", color="primary", style=BUTTON_STYLE)
     parts = [calendar, html.Div(filters, style=FILTER_STYLE), html.Div(checks, style=CHECK_STYLE), button]
     search = html.Div(parts, id=f"{APP_NAME}-search", style=LEFT_STYLE)
     searched = html.Div(build_summary(None), id=f"{APP_NAME}-searched", style=SUMMARY_STYLE)
-    results = html.Div(id=f"{APP_NAME}-search_results")
+    table = html.Div(dash_table.DataTable(id=f"{APP_NAME}-table"), style=HIDDEN)
+    results = html.Div(table, id=f"{APP_NAME}-search_results")
     display = html.Div(build_loading([searched, results]), id=f"{APP_NAME}-display", style=RIGHT_STYLE)
-    return html.Div([html.Div([search, display], style=SPLIT_STYLE), build_window()])
+    return html.Div([html.Div([search, display], style=SPLIT_STYLE), build_window()], style=PAGE_STYLE)
 
 
 def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, dates):
@@ -964,16 +979,15 @@ def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, date
     return searched, [heading, note] + table
 
 
-def build_app():
-    """Builds the app of the page and connects its two callbacks.
+def connect_callbacks(app):
+    """Connects the two callbacks of the page to an app.
 
-    Returns:
-        dash.Dash: The app.
-    Raises:
-        ValueError: If sumdf and COLUMNS do not fit, as build_layout says.
+    To put the page into an app that exists, place build_layout() where the
+    page goes, and call this once with that app.
+
+    Args:
+        app (dash.Dash): App that shows the page.
     """
-    app = Dash(__name__, suppress_callback_exceptions=True)
-    app.layout = build_layout()
     app.callback(
         Output(f"{APP_NAME}-searched", "children"),
         Output(f"{APP_NAME}-search_results", "children"),
@@ -984,14 +998,29 @@ def build_app():
         prevent_initial_call=True,
     )(show_search_results)
     app.callback(
-        Output(f"{APP_NAME}-window", "style"),
+        Output(f"{APP_NAME}-window", "is_open"),
+        Output(f"{APP_NAME}-title", "children"),
         Output(f"{APP_NAME}-row", "children"),
         Output(f"{APP_NAME}-table", "active_cell"),
         Output(f"{APP_NAME}-table", "selected_cells"),
         Input(f"{APP_NAME}-table", "active_cell"),
         Input(f"{APP_NAME}-close", "n_clicks"),
+        Input(f"{APP_NAME}-window", "is_open"),
         prevent_initial_call=True,
     )(show_row)
+
+
+def build_app():
+    """Builds an app that shows only this page, with the Bootstrap style sheet that dbc needs.
+
+    Returns:
+        dash.Dash: The app.
+    Raises:
+        ValueError: If sumdf and COLUMNS do not fit, as build_layout says.
+    """
+    app = Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
+    app.layout = build_layout()
+    connect_callbacks(app)
     return app
 
 

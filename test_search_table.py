@@ -15,7 +15,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dash import html
+import dash_bootstrap_components as dbc
+from dash import Dash, html
 
 import search_table as search_page
 from date_calendar import calendar_widget, get_dates_id
@@ -332,12 +333,26 @@ def run_search(app, dates, **chosen):
     return shown["heading"], shown["table"]
 
 
-def click_cell(app, row_id, column_id, was_closed=False):
-    """Click a cell of the table of results, or the Close button, and return the answer."""
+def click_cell(app, row_id, column_id, closed_by=None, is_open=False):
+    """Click a cell of the table of results, or close the window, and return the answer.
+
+    Args:
+        app (dash.Dash): App of the page.
+        row_id (int or str): Id of the row of the cell.
+        column_id (str): Id of the column of the cell.
+        closed_by (str, optional): "button" when the Close button is what
+            was clicked, and "window" when the window closed itself, as it
+            does for its cross, a click outside it and the Escape key.
+        is_open (bool): What the window reports about being open.
+    Returns:
+        flask.Response: What the app answered.
+    """
     cell = {"row": 0, "column": 0, "row_id": row_id, "column_id": column_id}
-    inputs = [(f"{APP_NAME}-table", "active_cell", cell), (f"{APP_NAME}-close", "n_clicks", 1 if was_closed else None)]
-    changed = f"{APP_NAME}-close.n_clicks" if was_closed else f"{APP_NAME}-table.active_cell"
-    return ask(app, "window", inputs, changed)
+    window = f"{APP_NAME}-window"
+    inputs = [(f"{APP_NAME}-table", "active_cell", cell), (f"{APP_NAME}-close", "n_clicks", 1 if closed_by else None),
+              (window, "is_open", is_open)]
+    changed = {None: f"{APP_NAME}-table.active_cell", "button": f"{APP_NAME}-close.n_clicks"}
+    return ask(app, "window", inputs, changed.get(closed_by, f"{window}.is_open"))
 
 
 def list_components(component):
@@ -456,34 +471,43 @@ def test_search_button_shows_the_heading_and_the_table(app):
 
 def test_click_on_view_opens_the_window_with_that_row(app):
     answer = click_cell(app, 300, "view").get_json()["response"]
-    assert answer[f"{APP_NAME}-window"]["style"] == search_page.SHOWN
-    texts = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
+    assert answer[f"{APP_NAME}-window"] == {"is_open": True}
     row = search_page.sumdf.loc[300]
     day = f"{row[COLUMNS['date']]:%Y-%m-%d}"
-    assert texts[0] == f"{row[COLUMNS['pn']]} / {row[COLUMNS['st']]} / {row[COLUMNS['sl']]} / {day}"
-    assert texts[1] == f"date: {day}" and len(texts) == 1 + len(search_page.sumdf.columns)
-    assert f"PN: {row[COLUMNS['pn']]}" in texts and f"value: {row['value']}" in texts
-    assert f"anomalous: {row['anomalous']}" in texts and f"{APP_NAME}-table" not in answer
+    title = f"{row[COLUMNS['pn']]} / {row[COLUMNS['st']]} / {row[COLUMNS['sl']]} / {day}"
+    assert answer[f"{APP_NAME}-title"] == {"children": title}
+    lines = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
+    assert lines[0] == f"date: {day}" and len(lines) == len(search_page.sumdf.columns)
+    assert f"PN: {row[COLUMNS['pn']]}" in lines and f"value: {row['value']}" in lines
+    assert f"anomalous: {row['anomalous']}" in lines and f"{APP_NAME}-table" not in answer
 
 
-def test_window_is_built_in_one_place_and_shows_what_its_content_function_returns(app, monkeypatch):
+def test_window_is_a_standard_dbc_modal_that_is_built_in_one_place(app):
     window = search_page.build_window()
-    assert (window.id, window.style) == (f"{APP_NAME}-window", search_page.HIDDEN)
-    box = window.children
-    assert box.style == search_page.WINDOW_STYLE
-    assert (box.style["overflowY"], box.style["maxHeight"], box.style["maxWidth"]) == ("auto", "85vh", "90vw")
-    assert [part.id for part in box.children] == [f"{APP_NAME}-row", f"{APP_NAME}-close"]
-    held = [one.id for one in list_components(app.layout) if getattr(one, "id", None) == f"{APP_NAME}-window"]
-    assert len(held) == 1
+    assert type(window).__module__.startswith("dash_bootstrap_components") and type(window).__name__ == "Modal"
+    assert (window.id, window.is_open, window.size) == (f"{APP_NAME}-window", False, search_page.WINDOW_SIZE)
+    assert window.scrollable is True and window.centered is True
+    header, body, footer = window.children
+    assert [type(part).__name__ for part in window.children] == ["ModalHeader", "ModalBody", "ModalFooter"]
+    assert type(header.children).__name__ == "ModalTitle" and header.children.id == f"{APP_NAME}-title"
+    assert body.id == f"{APP_NAME}-row"
+    assert (type(footer.children).__name__, footer.children.id) == ("Button", f"{APP_NAME}-close")
+    held = [one for one in list_components(app.layout) if getattr(one, "id", None) == f"{APP_NAME}-window"]
+    assert len(held) == 1 and type(held[0]).__name__ == "Modal"
+
+
+def test_window_shows_what_its_content_function_returns(app, monkeypatch):
     seen = []
 
     def build_other_content(row):
         seen.append(row)
-        return [html.H3("Other content"), html.Div(f"{row[COLUMNS['pn']]} on {row[COLUMNS['date']]:%d %B %Y}")]
+        line = f"{row[COLUMNS['pn']]} on {row[COLUMNS['date']]:%d %B %Y}"
+        return "Other title", [html.H5("Other content"), html.Div(line)]
 
     monkeypatch.setattr(search_page, "build_window_content", build_other_content)
     answer = click_cell(app, 300, "view").get_json()["response"]
     row = search_page.sumdf.loc[300]
+    assert answer[f"{APP_NAME}-title"] == {"children": "Other title"}
     texts = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
     assert texts == ["Other content", f"{row[COLUMNS['pn']]} on {row[COLUMNS['date']]:%d %B %Y}"]
     assert len(seen) == 1 and isinstance(seen[0], pd.Series) and seen[0].equals(row)
@@ -495,15 +519,53 @@ def test_click_on_another_column_opens_nothing(app):
     assert answer.status_code == 204 or answer.get_json()["response"] == {}
 
 
-def test_close_hides_the_window_and_unselects_the_cell(app):
-    answer = click_cell(app, 300, "view", was_closed=True).get_json()["response"]
-    assert answer[f"{APP_NAME}-window"]["style"] == search_page.HIDDEN
-    assert answer[f"{APP_NAME}-table"] == {"active_cell": None, "selected_cells": []}
+@pytest.mark.parametrize("closed_by, is_open", [("button", True), ("window", False)])
+def test_window_closes_and_the_cell_is_unselected_however_the_window_was_closed(app, closed_by, is_open):
+    answer = click_cell(app, 300, "view", closed_by=closed_by, is_open=is_open).get_json()["response"]
+    assert answer == {
+        f"{APP_NAME}-window": {"is_open": False},
+        f"{APP_NAME}-table": {"active_cell": None, "selected_cells": []},
+    }
+
+
+def test_window_that_reports_that_it_is_open_changes_nothing(app):
+    answer = click_cell(app, 300, "view", closed_by="window", is_open=True)
+    assert answer.status_code == 204 or answer.get_json()["response"] == {}
+
+
+def test_page_needs_no_setting_of_the_app_because_every_part_of_a_callback_is_on_the_page_from_the_start(app):
+    assert not app.config.suppress_callback_exceptions
+    on_page = {one.id for one in list_components(app.layout) if isinstance(getattr(one, "id", None), str)}
+    used = set()
+    for callback in app.server.test_client().get("/_dash-dependencies").get_json():
+        parts = callback["inputs"] + callback["state"]
+        used.update(part["id"] for part in parts if not part["id"].startswith("{"))
+        used.update(name.rsplit(".", 1)[0] for name in callback["output"].strip(".").split("...") if "{" not in name)
+    names = ["searched", "search_results", "search_button", "window", "title", "row", "table", "close", *FILTERS]
+    assert used == {f"{APP_NAME}-{name}" for name in names}
+    assert used <= on_page
+
+
+def test_page_on_its_own_loads_the_bootstrap_style_sheet_that_dbc_needs(app):
+    assert app.config.external_stylesheets == [dbc.themes.BOOTSTRAP]
+    served = app.server.test_client().get("/").get_data(as_text=True)
+    assert f'href="{dbc.themes.BOOTSTRAP}"' in served and dbc.themes.BOOTSTRAP.endswith("bootstrap.min.css")
+
+
+def test_page_can_be_put_into_an_app_that_exists():
+    host = Dash("host")
+    host.layout = html.Div([html.H1("A site"), html.Div(search_page.build_layout(), id="page")])
+    search_page.connect_callbacks(host)
+    assert len(host.callback_map) == 2
+    heading, table = run_search(host, WEEK)
+    assert heading == "504 rows" and len(table["data"]) == 504
+    answer = click_cell(host, table["data"][3]["id"], "view").get_json()["response"]
+    assert answer[f"{APP_NAME}-window"] == {"is_open": True} and answer[f"{APP_NAME}-title"]["children"]
 
 
 def test_every_id_of_the_page_holds_the_name_of_the_app(app):
     ids = [one.id for one in list_components(app.layout) if getattr(one, "id", None)]
-    assert len(ids) == 20 and len({json.dumps(one, sort_keys=True) for one in ids}) == 20
+    assert len(ids) == 22 and len({json.dumps(one, sort_keys=True) for one in ids}) == 22
     assert all(APP_NAME in json.dumps(one) for one in ids)
 
 
@@ -542,7 +604,7 @@ def test_page_searches_a_table_of_text_whose_rows_have_other_labels_than_their_p
     ids = [row["id"] for row in results["data"]]
     assert ids == [table.index[position] for position in expected.index]
     answer = click_cell(app, ids[1], "view").get_json()["response"]
-    lines = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]][1:]
+    lines = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
     row = expected.iloc[1]
     assert lines[:2] == [f"date: {row[COLUMNS['date']]:%Y-%m-%d}", f"PN: {row[COLUMNS['pn']]}"]
     assert f"SL: {row[COLUMNS['sl']]}" in lines and f"value: {row['value']}" in lines
@@ -863,7 +925,8 @@ def test_page_has_the_search_on_the_left_and_the_summary_above_the_results_on_th
     loading = display.children
     summary, results = loading.children
     assert type(loading).__name__ == "Loading" and summary.id == f"{APP_NAME}-searched"
-    assert results.id == f"{APP_NAME}-search_results" and results.children is None
+    assert results.id == f"{APP_NAME}-search_results"
+    assert results.children.style == {"display": "none"} and results.children.children.id == f"{APP_NAME}-table"
     assert [read_text(line) for line in summary.children] == [search_page.NOT_SEARCHED]
     if "target_components" in loading.available_properties:
         targets = {f"{APP_NAME}-searched": "children", f"{APP_NAME}-search_results": "children"}
