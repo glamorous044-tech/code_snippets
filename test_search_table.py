@@ -1,13 +1,18 @@
-"""Tests for search_table."""
+"""Tests for search_table: the search, and the page that tries it."""
 
 import json
+import os
+import subprocess
+import sys
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from search_table import COLUMNS, describe_count, list_rows, search_table
+import search_table as search_page
+from date_calendar import calendar_widget, get_dates_id
+from search_table import APP_NAME, COLUMNS, PAGE_SIZE, build_app, build_results, describe_count, list_rows, search_table
 
 DAYS = [f"2024-10-{day:02d}" for day in range(1, 31)]
 PNS, STS, SLS = [f"PN{n}" for n in range(8)], [f"ST{n}" for n in range(5)], [f"SL{n}" for n in range(5)]
@@ -195,3 +200,290 @@ def test_rows_are_listed_as_dictionaries_with_dates_as_text(kind):
     assert (listed[0][COLUMNS["date"]], listed[0][COLUMNS["pn"]]) == ("2024-10-05", "PN0")
     assert json.loads(json.dumps(listed, default=str))[0]["value"] == int(rows["value"].iloc[0])
     assert list_rows(rows.head(0)) == []
+
+
+WEEK = ["2024-10-06", "2024-10-07", "2024-10-08", "2024-10-09", "2024-10-10", "2024-10-11", "2024-10-12"]
+FILTERS = ["SL", "ST", "CT", "PN", "sort", "a_search", "n_search"]
+PAGE_DAYS = [f"{day:%Y-%m-%d}" for day in pd.date_range("2024-07-01", "2024-10-24")]
+IMPORT_SCRIPT = """
+import json
+import sys
+
+from dash import Dash, html
+
+sys.path.insert(0, sys.argv[1])
+built = []
+build = Dash.__init__
+
+
+def count_app(self, *values, **options):
+    built.append(self)
+    build(self, *values, **options)
+
+
+Dash.__init__ = count_app
+import search_table
+
+apps_built_by_the_import = len(built)
+host = Dash("host")
+host.layout = html.Div(id="page")
+callbacks = host.server.test_client().get("/_dash-dependencies").get_json()
+outputs = [str(callback["output"]) for callback in callbacks]
+print(json.dumps({"apps_built_by_the_import": apps_built_by_the_import, "outputs": outputs}))
+"""
+RUN_SCRIPT = """
+import json
+import os
+import runpy
+import sys
+
+from dash import Dash
+
+sys.path.insert(0, sys.argv[1])
+ran = []
+Dash.run = lambda self, **options: ran.append({"callbacks": len(self.callback_map), "options": options})
+runpy.run_path(os.path.join(sys.argv[1], "search_table.py"), run_name="__main__")
+print(json.dumps(ran))
+"""
+
+
+@pytest.fixture(scope="module")
+def app():
+    """Build the app of the page once for the tests that ask it."""
+    return build_app()
+
+
+def ask(app, output, inputs, changed, states=()):
+    """Ask the app to run one callback, as the browser does.
+
+    Args:
+        app (dash.Dash): App of the page.
+        output (str): Part of the name of the callback's output.
+        inputs (list of tuple): Id, property and value of each Input.
+        changed (str): Id and property of the Input that changed.
+        states (list of tuple): Id, property and value of each State.
+    Returns:
+        flask.Response: What the app answered.
+    """
+    name = next(key for key in app.callback_map if output in key)
+    parts = [part.rsplit(".", 1) for part in name.strip(".").split("...")]
+    outputs = [{"id": one, "property": prop} for one, prop in parts]
+    request = {
+        "output": name, "outputs": outputs if len(outputs) > 1 else outputs[0], "changedPropIds": [changed],
+        "inputs": [{"id": one, "property": prop, "value": value} for one, prop, value in inputs],
+        "state": [{"id": one, "property": prop, "value": value} for one, prop, value in states],
+    }
+    return app.server.test_client().post("/_dash-update-component", json=request)
+
+
+def run_search(app, dates, **chosen):
+    """Press Search with the given dates and filters, and return the heading and the table."""
+    states = [(f"{APP_NAME}-{name}", "value", chosen.get(name)) for name in FILTERS]
+    states.append((get_dates_id(APP_NAME), "data", dates))
+    button = f"{APP_NAME}-search_button"
+    answer = ask(app, "search_results", [(button, "n_clicks", 1)], f"{button}.n_clicks", states).get_json()
+    heading, table = answer["response"][f"{APP_NAME}-search_results"]["children"]
+    return heading["props"]["children"], table["props"]
+
+
+def click_cell(app, row_id, column_id, was_closed=False):
+    """Click a cell of the table of results, or the Close button, and return the answer."""
+    cell = {"row": 0, "column": 0, "row_id": row_id, "column_id": column_id}
+    inputs = [(f"{APP_NAME}-table", "active_cell", cell), (f"{APP_NAME}-close", "n_clicks", 1 if was_closed else None)]
+    changed = f"{APP_NAME}-close.n_clicks" if was_closed else f"{APP_NAME}-table.active_cell"
+    return ask(app, "window", inputs, changed)
+
+
+def list_components(component):
+    """List a component and every component inside it."""
+    children = getattr(component, "children", None)
+    nested = children if isinstance(children, (list, tuple)) else [children]
+    inside = [found for child in nested if hasattr(child, "to_plotly_json") for found in list_components(child)]
+    return [component] + inside
+
+
+def find_component(layout, component_id):
+    """Find the component of a layout that has an id."""
+    return next(one for one in list_components(layout) if getattr(one, "id", None) == component_id)
+
+
+def change_table(kind):
+    """Build the made-up table of the page in the form that a table from elsewhere may have.
+
+    Args:
+        kind (str): "dates and categories" for the table as the page makes it. "dates and text" has the PN, ST,
+            SL and CT columns as text, and "text" has the dates as text too. Both have rows whose labels are
+            not their positions.
+    Returns:
+        pandas.DataFrame: The table.
+    """
+    table = search_page.build_table()
+    if kind == "dates and categories":
+        return table
+    for name in ["pn", "st", "sl", "ct"]:
+        table[COLUMNS[name]] = table[COLUMNS[name]].astype(str)
+    if kind == "text":
+        table[COLUMNS["date"]] = table[COLUMNS["date"]].dt.strftime("%Y-%m-%d")
+    table.index = [f"row {number}" for number in reversed(range(len(table)))]
+    return table
+
+
+def run_python(script):
+    """Run a script in a Python process of its own, and return the last line that it printed, read as JSON."""
+    folder = os.path.dirname(os.path.abspath(__file__))
+    options = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "encoding": "utf-8", "timeout": 120}
+    finished = subprocess.run([sys.executable, "-c", script, folder], **options)
+    assert finished.returncode == 0, finished.stderr
+    return json.loads(finished.stdout.splitlines()[-1])
+
+
+def test_made_up_table_has_dates_and_categories_and_is_the_table_that_is_searched():
+    table = search_page.build_table()
+    assert len(table) == 6 * 4 * 116 * 3
+    assert pd.api.types.is_datetime64_any_dtype(table[COLUMNS["date"]])
+    assert all(isinstance(table[COLUMNS[name]].dtype, pd.CategoricalDtype) for name in ["pn", "st", "sl", "ct"])
+    assert search_page.sumdf.equals(table)
+
+
+def test_results_have_a_view_column_an_id_per_row_and_one_page_of_rows_at_a_time():
+    table = search_page.build_table()
+    rows, _ = search_table(table, dates=WEEK, sort="value")
+    results = build_results(rows)
+    assert results.page_size == PAGE_SIZE
+    assert [column["id"] for column in results.columns] == ["view", *table.columns]
+    assert [row["id"] for row in results.data] == list(rows.index)
+    assert {row["view"] for row in results.data} == {"View"}
+    assert {row[COLUMNS["date"]] for row in results.data} == set(WEEK)
+    assert {row[COLUMNS["anomalous"]] for row in results.data} == {"yes", "no"}
+    json.dumps(results.data)
+    assert build_results(rows.head(0)).data == []
+
+
+def test_n_column_shows_the_icon_where_n_is_true_and_nothing_where_it_is_not():
+    table = search_page.build_table()
+    rows, _ = search_table(table, dates=WEEK)
+    results = build_results(rows)
+    shown = [row[COLUMNS["n"]] for row in results.data]
+    assert shown == [search_page.N_ICON if is_true else "" for is_true in rows[COLUMNS["n"]]]
+    assert set(shown) == {search_page.N_ICON, ""} and len(search_page.N_ICON) == 1
+    assert results.style_cell_conditional == [{"if": {"column_id": COLUMNS["n"]}, "textAlign": "center"}]
+
+
+@pytest.mark.parametrize("values", TRUE_AND_FALSE)
+def test_results_show_a_row_as_anomalous_and_n_as_true_in_the_way_that_the_search_keeps_it(values):
+    rows = search_page.build_table().head(4).copy()
+    rows[COLUMNS["anomalous"]] = values
+    rows[COLUMNS["n"]] = values
+    data = build_results(rows).data
+    assert [row[COLUMNS["anomalous"]] for row in data] == ["yes", "no", "yes", "no"]
+    assert [row[COLUMNS["n"]] for row in data] == [search_page.N_ICON, "", search_page.N_ICON, ""]
+    kept = list(search_table(rows, a_search=True, n_search=True)[0].index)
+    assert [row["id"] for row in data if row[COLUMNS["anomalous"]] == "yes"] == kept == [0, 2]
+
+
+def test_anomalous_rows_are_colored_by_one_rule_for_the_whole_table():
+    results = build_results(search_table(search_page.build_table(), dates=WEEK)[0])
+    rules = [rule for rule in results.style_data_conditional if "filter_query" in rule["if"]]
+    color = search_page.ANOMALOUS_COLOR
+    assert len(results.style_data_conditional) == 2
+    assert rules == [{"if": {"filter_query": '{anomalous} = "yes"'}, "backgroundColor": color}]
+
+
+def test_search_button_shows_the_heading_and_the_table(app):
+    heading, table = run_search(app, WEEK)
+    assert heading == "504 rows"
+    assert len(table["data"]) == 504 and table["page_size"] == PAGE_SIZE
+    chosen = {"PN": ["PN1"], "ST": ["ST2", "ST3"], "SL": ["SL0"], "CT": "A", "n_search": ["on"], "sort": "value"}
+    heading, table = run_search(app, WEEK, **chosen)
+    found = search_table(search_page.sumdf, ["SL0"], ["ST2", "ST3"], "A", ["PN1"], "value", False, True, WEEK)[0]
+    assert 1 < len(found) < 14
+    assert heading == describe_count(len(found), len(found))
+    assert [row["id"] for row in table["data"]] == list(found.index)
+    assert run_search(app, None)[0] == "Showing the first 5,000 of 8,352 rows"
+    heading, table = run_search(app, ["2031-01-01"])
+    assert (heading, table["data"]) == ("0 rows", [])
+
+
+def test_click_on_view_opens_the_window_with_that_row(app):
+    answer = click_cell(app, 300, "view").get_json()["response"]
+    assert answer[f"{APP_NAME}-window"]["style"] == search_page.SHOWN
+    lines = [line["props"]["children"] for line in answer[f"{APP_NAME}-row"]["children"]]
+    row = search_page.sumdf.loc[300]
+    assert lines[0] == f"date: {row[COLUMNS['date']]:%Y-%m-%d}"
+    assert f"PN: {row[COLUMNS['pn']]}" in lines and f"value: {row['value']}" in lines
+    assert f"{APP_NAME}-table" not in answer
+
+
+def test_click_on_another_column_opens_nothing(app):
+    answer = click_cell(app, 300, COLUMNS["pn"])
+    assert answer.status_code == 204 or answer.get_json()["response"] == {}
+
+
+def test_close_hides_the_window_and_unselects_the_cell(app):
+    answer = click_cell(app, 300, "view", was_closed=True).get_json()["response"]
+    assert answer[f"{APP_NAME}-window"]["style"] == search_page.HIDDEN
+    assert answer[f"{APP_NAME}-table"]["active_cell"] is None
+
+
+def test_every_id_of_the_page_holds_the_name_of_the_app(app):
+    ids = [one.id for one in list_components(app.layout) if getattr(one, "id", None)]
+    assert len(ids) == 17 and len({json.dumps(one, sort_keys=True) for one in ids}) == 17
+    assert all(APP_NAME in json.dumps(one) for one in ids)
+
+
+@pytest.mark.parametrize("kind", ["dates and categories", "dates and text", "text"])
+def test_page_reads_its_filters_its_days_and_its_sort_choices_from_the_table(kind, monkeypatch):
+    table = change_table(kind)
+    calls = []
+
+    def record_calendar(*values, **options):
+        calls.append((values, options))
+        return calendar_widget(*values, **options)
+
+    monkeypatch.setattr(search_page, "sumdf", table)
+    monkeypatch.setattr(search_page, "calendar_widget", record_calendar)
+    layout = search_page.build_layout()
+    choices = {}
+    for name in ["SL", "ST", "PN", "CT", "sort"]:
+        choices[name] = [option["value"] for option in find_component(layout, f"{APP_NAME}-{name}").options]
+    assert choices == {
+        "SL": ["SL0", "SL1", "SL2"], "ST": ["ST0", "ST1", "ST2", "ST3"], "PN": [f"PN{number}" for number in range(6)],
+        "CT": ["A", "B", "G"], "sort": list(table.columns),
+    }
+    assert calls == [((None, None, None, None, None, PAGE_DAYS), {"name": APP_NAME})]
+
+
+@pytest.mark.parametrize("kind", ["dates and text", "text"])
+def test_page_searches_a_table_of_text_whose_rows_have_other_labels_than_their_positions(kind, monkeypatch):
+    table = change_table(kind)
+    monkeypatch.setattr(search_page, "sumdf", table)
+    app = build_app()
+    chosen = {"PN": ["PN1"], "ST": ["ST2", "ST3"], "CT": "A", "n_search": ["on"], "sort": "value"}
+    heading, results = run_search(app, WEEK, **chosen)
+    made = search_page.build_table()
+    expected = search_table(made, None, ["ST2", "ST3"], "A", ["PN1"], "value", False, True, WEEK)[0]
+    assert len(expected) > 5 and heading == describe_count(len(expected), len(expected))
+    ids = [row["id"] for row in results["data"]]
+    assert ids == [table.index[position] for position in expected.index]
+    answer = click_cell(app, ids[1], "view").get_json()["response"]
+    lines = [line["props"]["children"] for line in answer[f"{APP_NAME}-row"]["children"]]
+    row = expected.iloc[1]
+    assert lines[:2] == [f"date: {row[COLUMNS['date']]:%Y-%m-%d}", f"PN: {row[COLUMNS['pn']]}"]
+    assert f"SL: {row[COLUMNS['sl']]}" in lines and f"value: {row['value']}" in lines
+
+
+def test_table_whose_rows_share_a_label_is_refused(monkeypatch):
+    table = search_page.build_table()
+    monkeypatch.setattr(search_page, "sumdf", pd.concat([table.head(3), table.head(3)]))
+    with pytest.raises(ValueError, match="reset_index"):
+        build_app()
+
+
+def test_importing_the_file_builds_no_app_and_adds_no_callback_to_another_app():
+    found = run_python(IMPORT_SCRIPT)
+    assert found["apps_built_by_the_import"] == 0
+    assert len(found["outputs"]) == 2 and not any(APP_NAME in output for output in found["outputs"])
+
+
+def test_running_the_file_builds_the_page_and_serves_it():
+    assert run_python(RUN_SCRIPT) == [{"callbacks": 2, "options": {"debug": True}}]
