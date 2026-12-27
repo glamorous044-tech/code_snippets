@@ -3,7 +3,9 @@
 Run this file and open the address that it prints. The search is on the
 left: select dates in the calendar, choose filters, and press Search. The
 right shows what was searched for at the top, with days that follow each
-other joined into ranges, and the rows that were found below it. The rows
+other joined into ranges, and the rows that were found below it. A long
+list of ranges is summed up in one line, which lists them when it is clicked.
+The rows
 that are anomalous are colored, and the rows where N is true show N_ICON in
 the N column. A click on View in a row opens a window with that row. The
 file needs date_calendar.py next to it.
@@ -94,6 +96,7 @@ DAY_FORM = re.compile(r"\d{4}-\d{2}-\d{2}$")
 MAX_ROWS = 5000
 MAX_CELLS = 100000
 MAX_LISTED = 12
+MAX_DATES_LENGTH = 130
 PAGE_SIZE = 25
 APP_NAME = "search-example"
 ANOMALOUS_COLOR = "#f8d7da"
@@ -114,6 +117,13 @@ SUMMARY_STYLE = {
     "background": "#f6f8fa",
 }
 UNSET_STYLE = {"color": "#8a8f98"}
+DATES_STYLE = {"flex": "0 0 100%"}
+RANGE_STYLE = {"whiteSpace": "nowrap"}
+RANGES_STYLE = {
+    "display": "grid", "gridTemplateColumns": "repeat(auto-fill, minmax(13.5em, 1fr))", "gap": "2px 14px",
+    "maxHeight": "7.5em", "overflowY": "auto", "margin": "4px 0 2px 1em",
+}
+POINTER_STYLE = {"cursor": "pointer"}
 NOTE_STYLE = {"color": "#57606a", "marginBottom": "10px"}
 HIDDEN = {"display": "none"}
 SHOWN = {
@@ -478,8 +488,24 @@ def _join_some(parts, noun):
     return f"{', '.join(parts[:MAX_LISTED])} and {len(parts) - MAX_LISTED:,} more {noun}"
 
 
+def _show_ranges(ranges):
+    """Shows each range of days as text: the day, or the first and the last day."""
+    return [first if first == last else f"{first} to {last}" for first, last in ranges]
+
+
+def _count_days(dates):
+    """Says in words how many different days a list holds."""
+    count = len(set(dates))
+    return f"{count:,} {'day' if count == 1 else 'days'}"
+
+
 def describe_dates(dates):
     """Describes the days of a search, as ranges where days follow each other.
+
+    The ranges are listed when the list is at most MAX_DATES_LENGTH
+    characters long. A longer list is summed up, by the number of days and
+    of ranges and by the first and the last day, so that the text stays one
+    line however many days were selected.
 
     Args:
         dates (list of str): Days as yyyy-mm-dd, in any order.
@@ -489,9 +515,10 @@ def describe_dates(dates):
     ranges = list_date_ranges(dates)
     if not ranges:
         return "any"
-    parts = [first if first == last else f"{first} to {last}" for first, last in ranges]
-    count = len(set(dates))
-    return f"{_join_some(parts, 'ranges')} ({count:,} {'day' if count == 1 else 'days'})"
+    listed = ", ".join(_show_ranges(ranges))
+    if len(listed) > MAX_DATES_LENGTH:
+        return f"{_count_days(dates)} in {len(ranges):,} ranges, from {ranges[0][0]} to {ranges[-1][1]}"
+    return f"{listed} ({_count_days(dates)})"
 
 
 def describe_search(sl=None, st=None, ct=None, pn=None, sort=None, a_search=False, n_search=False, dates=None):
@@ -502,6 +529,7 @@ def describe_search(sl=None, st=None, ct=None, pn=None, sort=None, a_search=Fals
     Returns:
         list of tuple: The name of each filter, what it is set to as text,
             and whether it has content. A filter without content says "any".
+            The dates come first.
     """
     days = _list_values(dates)
     lines = [("Dates", describe_dates(days), bool(days))]
@@ -708,20 +736,50 @@ def build_dropdown(name, values, is_multi=True, label=None, style=None):
     return html.Div([html.Label(label or name), dropdown], style=style)
 
 
-def build_summary(lines):
+def build_dates(label, text, dates):
+    """Builds the entry of the summary for the days of a search.
+
+    The entry takes a line of its own, and a range of days is never broken
+    over two lines. A list of ranges that is longer than MAX_DATES_LENGTH
+    characters is summed up in one line. A click on that line lists every
+    range, in columns, in a box that scrolls when the list is long.
+
+    Args:
+        label (str): Name of the entry.
+        text (str): What describe_dates returned for the days.
+        dates (list of str): Days of the search as yyyy-mm-dd.
+    Returns:
+        dash.html.Div or dash.html.Details: The entry.
+    """
+    parts = _show_ranges(list_date_ranges(dates))
+    if not parts:
+        return html.Div([html.B(f"{label}: "), text], style=dict(UNSET_STYLE, **DATES_STYLE))
+    ranges = [html.Span(part, style=RANGE_STYLE) for part in parts]
+    if len(", ".join(parts)) > MAX_DATES_LENGTH:
+        line = html.Summary([html.B(f"{label}: "), text], style=POINTER_STYLE)
+        return html.Details([line, html.Div(ranges, style=RANGES_STYLE)], style=DATES_STYLE)
+    listed = [html.B(f"{label}: ")]
+    for one in ranges:
+        listed += [one, ", "]
+    return html.Div(listed[:-1] + [f" ({_count_days(dates)})"], style=DATES_STYLE)
+
+
+def build_summary(lines, dates=None):
     """Builds what the top right of the page shows: what was searched for.
 
     Args:
         lines (list of tuple, optional): What describe_search returned. None
             before the first search.
+        dates (list of str, optional): Days of the search as yyyy-mm-dd.
     Returns:
-        list of dash.html.Div: One entry for each filter. A filter without
-            content is shown in gray.
+        list: One entry for each filter. The dates come first, on a line of
+            their own, and a filter without content is shown in gray.
     """
     if lines is None:
         return [html.Div(NOT_SEARCHED, style=UNSET_STYLE)]
-    entries = []
-    for label, text, is_set in lines:
+    label, text, _ = lines[0]
+    entries = [build_dates(label, text, _list_values(dates))]
+    for label, text, is_set in lines[1:]:
         entries.append(html.Div([html.B(f"{label}: "), text], style=None if is_set else UNSET_STYLE))
     return entries
 
@@ -826,7 +884,7 @@ def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, date
     searched = no_update
     start = time.perf_counter()
     try:
-        searched = build_summary(describe_search(sl, st, ct, pn, sort, a_search, n_search, dates))
+        searched = build_summary(describe_search(sl, st, ct, pn, sort, a_search, n_search, dates), dates)
         rows, count = search_table(sumdf, sl, st, ct, pn, sort, a_search, n_search, dates, max_rows=limit_rows(sumdf))
         table = [build_results(rows)] if count else []
     except Exception as error:  # Every error is shown on the page, whatever its kind.

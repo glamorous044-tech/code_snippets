@@ -285,7 +285,9 @@ def ask(app, output, inputs, changed, states=()):
 
 
 def read_text(part):
-    """Read the text that a component from an answer of the app shows."""
+    """Read the text that a component shows, whether it is built here or comes in an answer of the app."""
+    if hasattr(part, "to_plotly_json"):
+        return read_text(getattr(part, "children", None))
     if isinstance(part, dict):
         return read_text(part["props"].get("children"))
     if isinstance(part, list):
@@ -301,9 +303,10 @@ def show_search(app, dates, **chosen):
         dates (list of str): Dates selected in the calendar.
         **chosen: Value of each filter that is set, by the name in FILTERS.
     Returns:
-        dict: The "summary" as one text per filter with its style, the
-            "heading", the "note" and the "error" as text, and the "table" as
-            the properties of the DataTable. What is not shown is None.
+        dict: The "summary" as the text of each filter and whether it is
+            gray, the "heading", the "note" and the "error" as text, and the
+            "table" as the properties of the DataTable. What is not shown is
+            None.
     """
     states = [(f"{APP_NAME}-{name}", "value", chosen.get(name)) for name in FILTERS]
     states.append((get_dates_id(APP_NAME), "data", dates))
@@ -314,7 +317,10 @@ def show_search(app, dates, **chosen):
              for name in ["heading", "note", "error"]}
     shown["table"] = parts[f"{APP_NAME}-table"]["props"] if f"{APP_NAME}-table" in parts else None
     summary = answer.get(f"{APP_NAME}-searched", {}).get("children")
-    shown["summary"] = None if summary is None else [(read_text(line), line["props"].get("style")) for line in summary]
+    gray = search_page.UNSET_STYLE["color"]
+    shown["summary"] = summary and [
+        (read_text(line), (line["props"].get("style") or {}).get("color") == gray) for line in summary
+    ]
     return shown
 
 
@@ -752,10 +758,54 @@ def test_dates_of_a_search_are_described_as_ranges_with_the_number_of_days():
     mixed = WEEK[:3] + ["2024-10-20", "2024-10-10"]
     assert describe(mixed) == "2024-10-06 to 2024-10-08, 2024-10-10, 2024-10-20 (5 days)"
     assert describe(PAGE_DAYS) == "2024-07-01 to 2024-10-24 (116 days)"
-    every_other = PAGE_DAYS[::2][:20]
-    text = describe(every_other)
-    assert text.startswith("2024-07-01, 2024-07-03, ") and text.endswith("2024-07-23 and 8 more ranges (20 days)")
-    assert text.count(",") == 11
+    every_other = PAGE_DAYS[::2]
+    assert describe(every_other[:11]).endswith(", 2024-07-19, 2024-07-21 (11 days)")
+    assert len(", ".join(every_other[:11])) == 130 == search_page.MAX_DATES_LENGTH
+    assert describe(every_other[:12]) == "12 days in 12 ranges, from 2024-07-01 to 2024-07-23"
+    mondays = ["2024-07-01", "2024-07-08", "2024-07-15", "2024-07-22", "2024-07-29", "2024-08-05"]
+    starts = [datetime.date.fromisoformat(day) for day in mondays]
+    weeks = [str(day + datetime.timedelta(days=more)) for day in starts for more in range(5)]
+    assert describe(weeks[:25]) == (
+        "2024-07-01 to 2024-07-05, 2024-07-08 to 2024-07-12, 2024-07-15 to 2024-07-19, 2024-07-22 to 2024-07-26, "
+        "2024-07-29 to 2024-08-02 (25 days)"
+    )
+    assert describe(weeks) == "30 days in 6 ranges, from 2024-07-01 to 2024-08-09"
+    assert describe(every_other) == "58 days in 58 ranges, from 2024-07-01 to 2024-10-23"
+    holes = [day for day in PAGE_DAYS if day[-1] != "5"]
+    assert describe(holes) == "105 days in 12 ranges, from 2024-07-01 to 2024-10-24"
+
+
+def test_dates_take_a_line_of_their_own_in_the_summary_and_no_range_is_broken_over_two_lines():
+    build, describe = search_page.build_dates, search_page.describe_dates
+    none = build("Dates", describe([]), [])
+    assert read_text(none) == "Dates: any"
+    assert none.style == dict(search_page.UNSET_STYLE, flex="0 0 100%")
+    mixed = WEEK[:3] + ["2024-10-20", "2024-10-10"]
+    few = build("Dates", describe(mixed), mixed)
+    assert type(few).__name__ == "Div" and few.style == {"flex": "0 0 100%"}
+    assert read_text(few) == "Dates: " + describe(mixed)
+    ranges = [part for part in few.children if type(part).__name__ == "Span"]
+    assert [one.children for one in ranges] == ["2024-10-06 to 2024-10-08", "2024-10-10", "2024-10-20"]
+    assert all(one.style == {"whiteSpace": "nowrap"} for one in ranges)
+
+
+def test_many_ranges_of_dates_are_one_line_that_lists_them_all_when_it_is_clicked():
+    every_other = PAGE_DAYS[::2]
+    entry = search_page.build_dates("Dates", search_page.describe_dates(every_other), every_other)
+    assert type(entry).__name__ == "Details" and entry.style == {"flex": "0 0 100%"}
+    line, listed = entry.children
+    assert type(line).__name__ == "Summary"
+    assert read_text(line) == "Dates: 58 days in 58 ranges, from 2024-07-01 to 2024-10-23"
+    assert [one.children for one in listed.children] == every_other
+    assert all(one.style == {"whiteSpace": "nowrap"} for one in listed.children)
+    assert (listed.style["display"], listed.style["overflowY"], listed.style["maxHeight"]) == ("grid", "auto", "7.5em")
+    holes = [day for day in PAGE_DAYS if day[-1] != "5"]
+    listed = search_page.build_dates("Dates", search_page.describe_dates(holes), holes).children[1]
+    assert [one.children for one in listed.children][:2] == ["2024-07-01 to 2024-07-04", "2024-07-06 to 2024-07-14"]
+    assert len(listed.children) == 12
+    for count, kind in [(11, "Div"), (12, "Details")]:
+        some = every_other[:count]
+        assert type(search_page.build_dates("Dates", search_page.describe_dates(some), some)).__name__ == kind
 
 
 def test_search_is_described_with_one_entry_for_each_filter():
@@ -786,7 +836,7 @@ def test_page_has_the_search_on_the_left_and_the_summary_above_the_results_on_th
     summary, results = loading.children
     assert type(loading).__name__ == "Loading" and summary.id == f"{APP_NAME}-searched"
     assert results.id == f"{APP_NAME}-search_results" and results.children is None
-    assert [read_text(line.to_plotly_json()) for line in summary.children] == [search_page.NOT_SEARCHED]
+    assert [read_text(line) for line in summary.children] == [search_page.NOT_SEARCHED]
     if "target_components" in loading.available_properties:
         targets = {f"{APP_NAME}-searched": "children", f"{APP_NAME}-search_results": "children"}
         assert loading.target_components == targets and loading.delay_show == 200
@@ -794,23 +844,25 @@ def test_page_has_the_search_on_the_left_and_the_summary_above_the_results_on_th
 
 def test_search_shows_what_was_searched_for_above_what_was_found(app):
     shown = show_search(app, WEEK, PN=["PN1"], CT="A", a_search=["on"], sort="value")
-    gray = search_page.UNSET_STYLE
     assert shown["summary"] == [
-        ("Dates: 2024-10-06 to 2024-10-12 (7 days)", None), ("SL: any", gray), ("ST: any", gray), ("PN: PN1", None),
-        ("CT: starts with A", None), ("Anomalous only: yes", None), ("N only: no", gray), ("Sorted by: value", None),
+        ("Dates: 2024-10-06 to 2024-10-12 (7 days)", False), ("SL: any", True), ("ST: any", True), ("PN: PN1", False),
+        ("CT: starts with A", False), ("Anomalous only: yes", False), ("N only: no", True), ("Sorted by: value", False),
     ]
     found = search_table(search_page.sumdf, None, None, "A", ["PN1"], "value", True, False, WEEK)[0]
     assert len(found) > 1 and shown["heading"] == f"{len(found)} rows"
     assert [row["id"] for row in shown["table"]["data"]] == list(found.index)
     assert re.fullmatch(r"Searched 8,352 rows in \d+\.\d\d s\.", shown["note"]) and shown["error"] is None
-    assert show_search(app, None)["summary"][0] == ("Dates: any", gray)
+    assert show_search(app, None)["summary"][0] == ("Dates: any", True)
+    many = show_search(app, PAGE_DAYS[::2])
+    assert many["summary"][0][0].startswith("Dates: 58 days in 58 ranges, from 2024-07-01 to 2024-10-232024-07-01")
+    assert many["heading"] == "4,176 rows" and len(many["summary"]) == 8
 
 
 def test_search_that_stops_with_an_error_shows_the_error_on_the_page(app, monkeypatch, capsys):
     shown = show_search(app, WEEK, sort="no such column")
     assert shown["heading"] == "The search stopped with an error." and shown["table"] is None
     assert shown["error"] == "KeyError: 'no such column'"
-    assert shown["summary"][-1] == ("Sorted by: no such column", None)
+    assert shown["summary"][-1] == ("Sorted by: no such column", False)
     assert "Traceback" in capsys.readouterr().err
 
     def stop_search(*values, **options):
@@ -820,7 +872,7 @@ def test_search_that_stops_with_an_error_shows_the_error_on_the_page(app, monkey
     shown = show_search(app, WEEK)
     assert shown["heading"] == "The search stopped with an error."
     assert shown["error"] == "RuntimeError: the table is gone"
-    assert shown["summary"][0] == ("Dates: 2024-10-06 to 2024-10-12 (7 days)", None)
+    assert shown["summary"][0] == ("Dates: 2024-10-06 to 2024-10-12 (7 days)", False)
     assert "RuntimeError: the table is gone" in capsys.readouterr().err
     shown = show_search(app, ["not a day"])
     assert shown["error"].startswith("ValueError: ") and shown["summary"] is None
