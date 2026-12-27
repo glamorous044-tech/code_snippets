@@ -10,6 +10,10 @@ that are anomalous are colored, and the rows where N is true show N_ICON in
 the N column. A click on View in a row opens a window with that row. The
 file needs date_calendar.py next to it.
 
+Everything about that window is in one part of this file, which a comment
+marks. There, WINDOW_STYLE and build_window say how the window looks, and
+build_window_content says what it shows for a row.
+
 Two things say which table is searched, and both are near the top:
 
 - COLUMNS holds the names of the table's columns. The names on its left are
@@ -125,11 +129,6 @@ RANGES_STYLE = {
 }
 POINTER_STYLE = {"cursor": "pointer"}
 NOTE_STYLE = {"color": "#57606a", "marginBottom": "10px"}
-HIDDEN = {"display": "none"}
-SHOWN = {
-    "display": "flex", "position": "fixed", "top": 0, "left": 0, "width": "100%", "height": "100%", "zIndex": 1000,
-    "alignItems": "center", "justifyContent": "center", "background": "rgba(0, 0, 0, 0.5)",
-}
 
 
 def _show_name(name):
@@ -414,7 +413,8 @@ def _show_value(value):
     Returns:
         str, int, float, bool or None: The value when a grid can show it,
             None when it is missing or not a finite number, and its text for
-            anything else, such as a date, a list or a decimal number.
+            anything else, such as a date, a list or a decimal number. A
+            moment at midnight is shown as its day.
     """
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
@@ -426,6 +426,8 @@ def _show_value(value):
         return value
     if value is None or value is pd.NaT or value is pd.NA:
         return None
+    if isinstance(value, datetime.datetime) and value.time() == datetime.time(0):
+        return value.strftime("%Y-%m-%d")
     return str(value)
 
 
@@ -707,15 +709,86 @@ def build_results(rows):
                                 style_table={"overflowX": "auto"})
 
 
-def describe_row(row):
-    """Lists the values of one row for the window that View opens.
+# ----------------------------------------------------------------------------------------------------------------
+# The window that a click on View opens. Everything about it is in this part of the file, down to show_row.
+# WINDOW_STYLE and build_window say how it looks, and build_window_content says what it shows for a row.
+# ----------------------------------------------------------------------------------------------------------------
+HIDDEN = {"display": "none"}
+SHOWN = {
+    "display": "flex", "position": "fixed", "top": 0, "left": 0, "width": "100%", "height": "100%", "zIndex": 1000,
+    "alignItems": "center", "justifyContent": "center", "background": "rgba(0, 0, 0, 0.5)",
+}
+WINDOW_STYLE = {
+    "background": "#fff", "padding": "20px", "minWidth": "260px", "maxWidth": "90vw", "maxHeight": "85vh",
+    "overflowY": "auto",
+}
+
+
+def build_window_content(row):
+    """Builds what the window shows for the row whose View was clicked.
+
+    This is the place to change what the window shows. The row comes with
+    its values as they are in the table, so a value is read as
+    row["name of the column"]. Anything that Dash can show can be returned:
+    text, a table, a picture or a graph.
 
     Args:
-        row (pandas.DataFrame): The one row of the table that was clicked.
+        row (pandas.Series): The row of sumdf that was clicked.
     Returns:
-        list of dash.html.Div: One line per column.
+        list: What the window shows above its Close button. Here that is a
+            title that names the row by its PN, ST, SL and day, and one line
+            for each column.
     """
-    return [html.Div(f"{column}: {value}") for column, value in list_rows(row)[0].items()]
+    names = [_show_value(row[COLUMNS[name]]) for name in ["pn", "st", "sl", "date"]]
+    content = [html.H3(" / ".join(str(name) for name in names), style={"marginTop": 0})]
+    for column, value in row.items():
+        shown = _show_value(value)
+        content.append(html.Div([html.B(f"{column}: "), "" if shown is None else str(shown)]))
+    return content
+
+
+def build_window():
+    """Builds the window that a click on View opens. It is hidden until then.
+
+    The window is a box in the middle of the page, over a backdrop that dims
+    the page. WINDOW_STYLE is the look of the box, and SHOWN is the backdrop.
+    The box scrolls when its content is taller than the page. The content
+    comes from build_window_content.
+
+    Returns:
+        dash.html.Div: The window.
+    """
+    content = html.Div(id=f"{APP_NAME}-row")
+    close = html.Button("Close", id=f"{APP_NAME}-close", style={"marginTop": "14px"})
+    return html.Div(html.Div([content, close], style=WINDOW_STYLE), id=f"{APP_NAME}-window", style=HIDDEN)
+
+
+def show_row(active_cell, n_clicks):
+    """Opens the window for the row whose View was clicked, and closes it again.
+
+    It is the callback of the table of results and of the Close button. The
+    cell is unselected when the window closes, so that a second click on the
+    same View opens it again and the cell does not stay marked.
+
+    Args:
+        active_cell (dict): Cell of the DataTable that was clicked, with the
+            id of its row and of its column.
+        n_clicks (int): Number of clicks on the Close button.
+    Returns:
+        tuple: The style of the window, its contents, the cell to make
+            active and the cells to select.
+    """
+    was_closed = callback_context.triggered[0]["prop_id"].startswith(f"{APP_NAME}-close.")
+    if was_closed or not active_cell:
+        return HIDDEN, no_update, None, []
+    if active_cell["column_id"] != "view":
+        return no_update, no_update, no_update, no_update
+    return SHOWN, build_window_content(sumdf.loc[active_cell["row_id"]]), no_update, no_update
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# The rest of the page.
+# ----------------------------------------------------------------------------------------------------------------
 
 
 def build_dropdown(name, values, is_multi=True, label=None, style=None):
@@ -850,12 +923,7 @@ def build_layout():
     searched = html.Div(build_summary(None), id=f"{APP_NAME}-searched", style=SUMMARY_STYLE)
     results = html.Div(id=f"{APP_NAME}-search_results")
     display = html.Div(build_loading([searched, results]), id=f"{APP_NAME}-display", style=RIGHT_STYLE)
-    window = html.Div([html.Div(id=f"{APP_NAME}-row"), html.Button("Close", id=f"{APP_NAME}-close")],
-                      style={"background": "#fff", "padding": "20px", "minWidth": "260px"})
-    return html.Div([
-        html.Div([search, display], style=SPLIT_STYLE),
-        html.Div(window, id=f"{APP_NAME}-window", style=HIDDEN),
-    ])
+    return html.Div([html.Div([search, display], style=SPLIT_STYLE), build_window()])
 
 
 def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, dates):
@@ -894,29 +962,6 @@ def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, date
     heading = html.H4(describe_count(len(rows), count), id=f"{APP_NAME}-heading", style=HEADING_STYLE)
     note = html.Div(f"Searched {len(sumdf):,} rows in {seconds:.2f} s.", id=f"{APP_NAME}-note", style=NOTE_STYLE)
     return searched, [heading, note] + table
-
-
-def show_row(active_cell, n_clicks):
-    """Opens the window for the row whose View was clicked, and closes it again.
-
-    It is the callback of the table of results and of the Close button. The
-    cell is unselected when the window closes, so that a second click on the
-    same View opens it again and the cell does not stay marked.
-
-    Args:
-        active_cell (dict): Cell of the DataTable that was clicked, with the
-            id of its row and of its column.
-        n_clicks (int): Number of clicks on the Close button.
-    Returns:
-        tuple: The style of the window, its contents, the cell to make
-            active and the cells to select.
-    """
-    was_closed = callback_context.triggered[0]["prop_id"].startswith(f"{APP_NAME}-close.")
-    if was_closed or not active_cell:
-        return HIDDEN, no_update, None, []
-    if active_cell["column_id"] != "view":
-        return no_update, no_update, no_update, no_update
-    return SHOWN, describe_row(sumdf.loc[[active_cell["row_id"]]]), no_update, no_update
 
 
 def build_app():

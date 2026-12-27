@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from dash import html
+
 import search_table as search_page
 from date_calendar import calendar_widget, get_dates_id
 from search_table import APP_NAME, COLUMNS, PAGE_SIZE, build_app, build_results, describe_count, list_rows, search_table
@@ -455,11 +457,37 @@ def test_search_button_shows_the_heading_and_the_table(app):
 def test_click_on_view_opens_the_window_with_that_row(app):
     answer = click_cell(app, 300, "view").get_json()["response"]
     assert answer[f"{APP_NAME}-window"]["style"] == search_page.SHOWN
-    lines = [line["props"]["children"] for line in answer[f"{APP_NAME}-row"]["children"]]
+    texts = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
     row = search_page.sumdf.loc[300]
-    assert lines[0] == f"date: {row[COLUMNS['date']]:%Y-%m-%d}"
-    assert f"PN: {row[COLUMNS['pn']]}" in lines and f"value: {row['value']}" in lines
-    assert f"{APP_NAME}-table" not in answer
+    day = f"{row[COLUMNS['date']]:%Y-%m-%d}"
+    assert texts[0] == f"{row[COLUMNS['pn']]} / {row[COLUMNS['st']]} / {row[COLUMNS['sl']]} / {day}"
+    assert texts[1] == f"date: {day}" and len(texts) == 1 + len(search_page.sumdf.columns)
+    assert f"PN: {row[COLUMNS['pn']]}" in texts and f"value: {row['value']}" in texts
+    assert f"anomalous: {row['anomalous']}" in texts and f"{APP_NAME}-table" not in answer
+
+
+def test_window_is_built_in_one_place_and_shows_what_its_content_function_returns(app, monkeypatch):
+    window = search_page.build_window()
+    assert (window.id, window.style) == (f"{APP_NAME}-window", search_page.HIDDEN)
+    box = window.children
+    assert box.style == search_page.WINDOW_STYLE
+    assert (box.style["overflowY"], box.style["maxHeight"], box.style["maxWidth"]) == ("auto", "85vh", "90vw")
+    assert [part.id for part in box.children] == [f"{APP_NAME}-row", f"{APP_NAME}-close"]
+    held = [one.id for one in list_components(app.layout) if getattr(one, "id", None) == f"{APP_NAME}-window"]
+    assert len(held) == 1
+    seen = []
+
+    def build_other_content(row):
+        seen.append(row)
+        return [html.H3("Other content"), html.Div(f"{row[COLUMNS['pn']]} on {row[COLUMNS['date']]:%d %B %Y}")]
+
+    monkeypatch.setattr(search_page, "build_window_content", build_other_content)
+    answer = click_cell(app, 300, "view").get_json()["response"]
+    row = search_page.sumdf.loc[300]
+    texts = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
+    assert texts == ["Other content", f"{row[COLUMNS['pn']]} on {row[COLUMNS['date']]:%d %B %Y}"]
+    assert len(seen) == 1 and isinstance(seen[0], pd.Series) and seen[0].equals(row)
+    assert isinstance(seen[0][COLUMNS["date"]], pd.Timestamp) and seen[0][COLUMNS["anomalous"]] in (True, False)
 
 
 def test_click_on_another_column_opens_nothing(app):
@@ -514,7 +542,7 @@ def test_page_searches_a_table_of_text_whose_rows_have_other_labels_than_their_p
     ids = [row["id"] for row in results["data"]]
     assert ids == [table.index[position] for position in expected.index]
     answer = click_cell(app, ids[1], "view").get_json()["response"]
-    lines = [line["props"]["children"] for line in answer[f"{APP_NAME}-row"]["children"]]
+    lines = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]][1:]
     row = expected.iloc[1]
     assert lines[:2] == [f"date: {row[COLUMNS['date']]:%Y-%m-%d}", f"PN: {row[COLUMNS['pn']]}"]
     assert f"SL: {row[COLUMNS['sl']]}" in lines and f"value: {row['value']}" in lines
@@ -890,15 +918,16 @@ def test_rows_with_any_kind_of_value_are_listed_as_values_that_a_grid_can_show()
         "wait": pd.to_timedelta(["1 days", None]),
         "kind": pd.Categorical(["x", None]),
         7: [np.int64(5), np.bool_(True)],
+        "stamp": pd.Series([pd.Timestamp("2024-07-01"), pd.Timestamp("2024-07-01 05:30")], dtype=object),
     })
     listed = list_rows(rows)
     assert listed == [
         {"day": "2024-07-01", "moment": "2024-07-01 05:30:00", "whole": 3, "flag": True, "amount": "1.50",
-         "parts": "['a', 'b']", "raw": "b'xy'", "wait": "1 days 00:00:00", "kind": "x", "7": 5},
-        {"day": None, "moment": None, "whole": None, "flag": None, "amount": None,
-         "parts": "{'k': 1}", "raw": None, "wait": None, "kind": None, "7": True},
+         "parts": "['a', 'b']", "raw": "b'xy'", "wait": "1 days 00:00:00", "kind": "x", "7": 5, "stamp": "2024-07-01"},
+        {"day": None, "moment": None, "whole": None, "flag": None, "amount": None, "parts": "{'k': 1}",
+         "raw": None, "wait": None, "kind": None, "7": True, "stamp": "2024-07-01 05:30:00"},
     ]
-    assert [type(value) for value in listed[0].values()] == [str, str, int, bool, str, str, str, str, str, int]
+    assert [type(value) for value in listed[0].values()] == [str, str, int, bool, str, str, str, str, str, int, str]
     json.dumps(listed, allow_nan=False)
 
 
