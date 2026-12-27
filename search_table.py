@@ -1,14 +1,14 @@
 """Search page for a large summary table: a fast search and a small page to try it on.
 
-Run this file and open the address that it prints. The search is on the
-left: select dates in the calendar, choose filters, and press Search. The
-right shows what was searched for at the top, with days that follow each
-other joined into ranges, and the rows that were found below it. A long
-list of ranges is summed up in one line, which lists them when it is clicked.
-The rows
-that are anomalous are colored, and the rows where N is true show N_ICON in
-the N column. A click on View in a row opens a window with that row. The
-file needs date_calendar.py next to it, and dash-bootstrap-components.
+Run this file and open the address that it prints, which is on port PORT.
+The search is on the left: select dates in the calendar, choose filters, and
+press Search. The right shows what was searched for at the top, with days
+that follow each other joined into ranges, and the rows that were found
+below it. A long list of ranges is summed up in one line, which lists them
+when it is clicked. The rows that are anomalous are colored, and the rows
+where N is true show N_ICON in the N column. A click on View in a row opens
+a window with that row. The file needs date_calendar.py next to it, and
+dash-bootstrap-components.
 
 The window is a standard dbc.Modal, and everything about it is in one part
 of this file, which a comment marks. There, WINDOW_SIZE and build_window say
@@ -102,6 +102,7 @@ NAMES = ("date", "sl", "st", "pn", "ct", "anomalous", "n")
 ROW_FLAG = "row_is_anomalous"
 RESERVED = ("id", "view", ROW_FLAG)
 DAY_FORM = re.compile(r"\d{4}-\d{2}-\d{2}$")
+PORT = 8888
 MAX_ROWS = 5000
 MAX_CELLS = 100000
 MAX_LISTED = 12
@@ -1029,4 +1030,4 @@ if __name__ == "__main__":
     page = build_app()
     print(f"The table has {len(sumdf):,} rows and {len(sumdf.columns)} columns. It was loaded in {LOAD_SECONDS:.1f} s.")
     print(f"The page was built in {time.perf_counter() - build_start:.1f} s.")
-    page.run(debug=False)
+    page.run(debug=False, port=PORT)

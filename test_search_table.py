@@ -819,7 +819,8 @@ def test_importing_the_file_builds_no_app_and_adds_no_callback_to_another_app():
 
 def test_running_the_file_builds_the_page_and_serves_it_once_without_debug_mode():
     found = run_python(RUN_SCRIPT)
-    assert found["ran"] == [{"callbacks": 2, "options": {"debug": False}}]
+    assert found["ran"] == [{"callbacks": 2, "options": {"debug": False, "port": 8888}}]
+    assert search_page.PORT == 8888
     assert len(found["printed"]) == 2
     loaded = r"The table has 8,352 rows and 8 columns\. It was loaded in \d+\.\d s\."
     assert re.fullmatch(loaded, found["printed"][0])

@@ -36,6 +36,7 @@ from dash import Dash, Input, Output, html
 from date_calendar import calendar_widget, get_dates_id
 
 APP_NAME = "calendar-example"
+PORT = 8888
 FIRST_DAY = datetime.date(2022, 11, 15)
 LAST_DAY = datetime.date(2024, 10, 24)
 MISSING_DAYS = {"2024-10-09", "2024-10-10", "2024-10-11"}
@@ -75,4 +76,4 @@ def show_dates(dates):
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True, port=PORT)
