@@ -8,11 +8,15 @@ date_calendar.py next to it.
 
 Two things say which table is searched, and both are near the top:
 
-- COLUMNS holds the names of the table's columns.
+- COLUMNS holds the names of the table's columns. The names on its left are
+  the ones that this file uses, and they stay as they are. The names on its
+  right are the names of the columns in the table, and those are changed.
 - sumdf is the table. It is made up here. Load the real table in its place.
 
-The values of the filters, the days of the calendar and the columns to sort
-by are read from the table, so the page follows the table.
+The page checks the table against COLUMNS when it starts, and says in plain
+words what does not fit. In another app, call check_table once after
+loading the table. The values of the filters, the days of the calendar and
+the columns to sort by are read from the table, so the page follows it.
 
 To use the search in another app, call search_table in the callback of that
 app's search button::
@@ -48,13 +52,29 @@ Every id of the page holds APP_NAME, so that no id can clash with one from
 another part of an app.
 """
 
+import difflib
+import re
+
 import numpy as np
 import pandas as pd
 from dash import Dash, Input, Output, State, callback_context, dash_table, dcc, html, no_update
 
 from date_calendar import calendar_widget, get_dates_id
 
-COLUMNS = {"date": "date", "sl": "SL", "st": "ST", "pn": "PN", "ct": "CT", "anomalous": "anomalous", "n": "N"}
+# The names on the left are the ones that this file uses. Keep them as they are, in lower case.
+# The names on the right are the names of the columns in the table. Change those to the names in your table.
+COLUMNS = {
+    "date": "date",  # the day of the row, as dates or as yyyy-mm-dd text
+    "sl": "SL",  # the SL filter chooses from the values of this column
+    "st": "ST",  # the ST filter chooses from the values of this column
+    "pn": "PN",  # the PN filter chooses from the values of this column
+    "ct": "CT",  # the CT filter compares the first character of this column; it may be the column of "pn"
+    "anomalous": "anomalous",  # True or 1 in the rows that are colored, which a_search keeps
+    "n": "N",  # True or 1 in the rows that show the icon, which n_search keeps
+}
+NAMES = ("date", "sl", "st", "pn", "ct", "anomalous", "n")
+RESERVED = ("id", "view")
+DAY_FORM = re.compile(r"\d{4}-\d{2}-\d{2}$")
 MAX_ROWS = 5000
 PAGE_SIZE = 25
 APP_NAME = "search-example"
@@ -68,19 +88,88 @@ SHOWN = {
 }
 
 
+def _show_name(name):
+    """Shows a name for a message as it is written in this file, in quotation marks when it is text."""
+    return f'"{name}"' if isinstance(name, str) else repr(name)
+
+
+def _join_names(names):
+    """Joins names for a message."""
+    return ", ".join(_show_name(name) for name in names)
+
+
+def _show_entry(name):
+    """Shows one entry of COLUMNS for a message, as it is written in this file."""
+    return f'"{name}": {_show_name(COLUMNS[name])}'
+
+
+def check_names(columns):
+    """Checks that COLUMNS still has its own names on the left.
+
+    Args:
+        columns (dict): COLUMNS.
+    Raises:
+        ValueError: If columns is not a dictionary, or if one of NAMES is not
+            on its left.
+    """
+    own = _join_names(NAMES)
+    if not isinstance(columns, dict):
+        raise ValueError(f"COLUMNS must be a dictionary with these names on the left: {own}.")
+    missing = [name for name in NAMES if name not in columns]
+    if missing:
+        unknown = [name for name in columns if name not in NAMES]
+        extra = f" Not one of them: {_join_names(unknown)}." if unknown else ""
+        raise ValueError(
+            f"COLUMNS must keep these names on the left, written as they are here: {own}. "
+            f"Missing: {_join_names(missing)}.{extra} "
+            'The name of a column of the table goes on the right, as in "pn": "your column".'
+        )
+
+
+def _has_column(table, column):
+    """Says whether a table has a column of a name."""
+    try:
+        return column in table.columns
+    except TypeError:
+        return False
+
+
+def _get_column(table, name):
+    """Gets the column of a table that COLUMNS gives for a name.
+
+    Args:
+        table (pandas.DataFrame): Table that is searched, or rows of it.
+        name (str): Name on the left of COLUMNS.
+    Returns:
+        pandas.Series: The column.
+    Raises:
+        KeyError: If the table has no column of the name that COLUMNS gives.
+    """
+    column = COLUMNS[name]
+    if not _has_column(table, column):
+        raise KeyError(
+            f"{_show_entry(name)} is in COLUMNS, but the table has no column named {_show_name(column)}. "
+            "Change the name on the right. check_table lists everything that does not fit."
+        )
+    return table[column]
+
+
 def build_table():
     """Builds a made-up table with one row per PN, ST, SL and day.
 
     Returns:
         pandas.DataFrame: Table with the date as dates and the PN, ST, SL and
             CT columns as categories, which is what makes the search fastest.
+            It has a CT column only when COLUMNS gives CT a column of its own.
     """
     random = np.random.default_rng(1)
     days = pd.date_range("2024-07-01", "2024-10-24", freq="D")
     pairs = [(f"PN{pn}", f"ST{st}") for pn in range(6) for st in range(4)]
     rows = [(day, pn, st, f"SL{sl}") for pn, st in pairs for day in days for sl in range(3)]
     table = pd.DataFrame(rows, columns=[COLUMNS["date"], COLUMNS["pn"], COLUMNS["st"], COLUMNS["sl"]])
-    table[COLUMNS["ct"]] = random.choice(["Alpha", "Apex", "Beta", "Gamma"], len(table))
+    kinds = random.choice(["Alpha", "Apex", "Beta", "Gamma"], len(table))
+    if COLUMNS["ct"] != COLUMNS["pn"]:
+        table[COLUMNS["ct"]] = kinds
     table[COLUMNS["anomalous"]] = random.random(len(table)) < 0.1
     table[COLUMNS["n"]] = random.random(len(table)) < 0.5
     table["value"] = random.integers(0, 40, len(table))
@@ -88,6 +177,9 @@ def build_table():
         table[COLUMNS[name]] = table[COLUMNS[name]].astype("category")
     return table
 
+
+# A changed name on the left of COLUMNS is reported here, before anything uses COLUMNS.
+check_names(COLUMNS)
 
 # The table that is searched. It is loaded once, when this file is imported, and it is only read after that.
 # It is made up here. Load the real table in its place.
@@ -168,23 +260,25 @@ def search_table(table, sl=None, st=None, ct=None, pn=None, sort=None, a_search=
         tuple: The matching rows as a pandas.DataFrame, cut off after
             max_rows, and the number of rows that matched as an int.
     Raises:
-        KeyError: If sort or a name in COLUMNS is not a column of the table.
+        KeyError: If sort is not a column of the table, or if COLUMNS gives a
+            name that is not a column of the table for a filter that has
+            content.
     """
     found = table
     days = _list_values(dates)
     if days:
-        if pd.api.types.is_datetime64_any_dtype(table[COLUMNS["date"]]):
+        if pd.api.types.is_datetime64_any_dtype(_get_column(table, "date")):
             days = pd.to_datetime(days)
-        found = found[found[COLUMNS["date"]].isin(days)]
+        found = found[_get_column(found, "date").isin(days)]
     for name, values in [("pn", pn), ("st", st), ("sl", sl)]:
         wanted = _list_values(values)
         if wanted:
-            found = found[found[COLUMNS[name]].isin(wanted)]
+            found = found[_get_column(found, name).isin(wanted)]
     if ct:
-        found = found[_mark_first_letter(found[COLUMNS["ct"]], ct)]
+        found = found[_mark_first_letter(_get_column(found, "ct"), ct)]
     for name, is_wanted in [("anomalous", a_search), ("n", n_search)]:
         if is_wanted:
-            found = found[_mark_true(found[COLUMNS[name]])]
+            found = found[_mark_true(_get_column(found, name))]
 
     count = len(found)
     if sort:
@@ -229,7 +323,7 @@ def list_choices(table, name):
     Returns:
         list: The values in order, without the missing ones.
     """
-    return sorted(value for value in table[COLUMNS[name]].unique() if pd.notna(value))
+    return sorted(value for value in _get_column(table, name).unique() if pd.notna(value))
 
 
 def list_days(table):
@@ -241,10 +335,116 @@ def list_days(table):
     Returns:
         list of str: The days as yyyy-mm-dd, in order.
     """
-    days = table[COLUMNS["date"]].drop_duplicates().dropna()
+    days = _get_column(table, "date").drop_duplicates().dropna()
     if pd.api.types.is_datetime64_any_dtype(days):
         days = days.dt.strftime("%Y-%m-%d")
     return sorted(set(days))
+
+
+def _pick_value(column):
+    """Picks the first value of a column that is not missing, to show it in a message."""
+    is_filled = column.notna().to_numpy()
+    value = column.iloc[int(is_filled.argmax())] if is_filled.any() else None
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _check_days(column):
+    """Lists what does not fit in the column of the days.
+
+    Args:
+        column (pandas.Series): Column that COLUMNS gives for "date".
+    Returns:
+        list of str: One line when the search could not match the days of the
+            calendar to this column, and no line when it can.
+    """
+    start = f"{_show_entry('date')} is in COLUMNS, and that column holds"
+    days = column.drop_duplicates().dropna()
+    if not pd.api.types.is_datetime64_any_dtype(days):
+        odd = [day for day in days if not (isinstance(day, str) and DAY_FORM.match(day))]
+        if odd:
+            fix = "It must hold dates, or text as yyyy-mm-dd. Convert it with pandas.to_datetime."
+            return [f"{start} {odd[0]!r}. {fix}"]
+        return []
+    if days.dt.tz is not None:
+        return [f"{start} dates with a time zone. Take the time zone off with dt.tz_localize(None)."]
+    if (days != days.dt.normalize()).any():
+        return [f"{start} times of day. The search matches whole days, so cut the times off with dt.normalize()."]
+    return []
+
+
+def _hold_text(column):
+    """Says whether a column, or its categories, holds text."""
+    values = column.cat.categories if isinstance(column.dtype, pd.CategoricalDtype) else column
+    return pd.api.types.infer_dtype(values, skipna=True) in ("string", "empty")
+
+
+def _hold_flags(column):
+    """Says whether a column holds true and false, or numbers."""
+    if pd.api.types.is_bool_dtype(column) or pd.api.types.is_numeric_dtype(column):
+        return True
+    kinds = ("boolean", "integer", "floating", "mixed-integer-float", "empty")
+    return pd.api.types.infer_dtype(column, skipna=True) in kinds
+
+
+def check_table(table):
+    """Lists what does not fit between a table and COLUMNS.
+
+    The page calls it when it starts. In another app, call it once after
+    loading the table.
+
+    Args:
+        table (pandas.DataFrame): Table to search.
+    Returns:
+        list of str: One line for each thing that does not fit. It is empty
+            when the table can be searched and shown.
+    """
+    if not isinstance(table, pd.DataFrame):
+        return [f"The table must be a pandas.DataFrame, and it is a {type(table).__name__}."]
+    names = [str(column) for column in table.columns]
+    problems = []
+    if not table.columns.is_unique:
+        repeated = sorted({str(column) for column in table.columns[table.columns.duplicated()]})
+        problems.append(f"The table has more than one column named {_join_names(repeated)}.")
+    known = {name.strip().lower(): name for name in names}
+    for name in NAMES:
+        column = COLUMNS[name]
+        if not _has_column(table, column):
+            close = difflib.get_close_matches(str(column).strip().lower(), list(known), n=1, cutoff=0.8)
+            hint = f" Did you mean {_show_name(known[close[0]])}?" if close else ""
+            named = _show_name(column)
+            problems.append(f"{_show_entry(name)} is in COLUMNS, but the table has no column named {named}.{hint}")
+    if problems:
+        return problems + [f"The table has these columns: {_join_names(names)}."]
+
+    problems.extend(_check_days(_get_column(table, "date")))
+    column = _get_column(table, "ct")
+    if not _hold_text(column):
+        problems.append(
+            f"{_show_entry('ct')} is in COLUMNS, and that column holds {_pick_value(column)!r}. "
+            "The CT filter compares the first character of text, so the column must hold text."
+        )
+    for name in ["anomalous", "n"]:
+        column = _get_column(table, name)
+        if not _hold_flags(column):
+            problems.append(
+                f"{_show_entry(name)} is in COLUMNS, and that column holds {_pick_value(column)!r}. "
+                "It must hold True and False, or numbers where 0 is false."
+            )
+    for name in RESERVED:
+        if _has_column(table, name):
+            problems.append(
+                f"The table has a column named {_show_name(name)}. The table of results needs that name for itself, "
+                "so give the column another name."
+            )
+    labels = table.index
+    is_plain = pd.api.types.is_integer_dtype(labels) or pd.api.types.infer_dtype(labels, skipna=False) == "string"
+    if not (labels.is_unique and is_plain):
+        problems.append(
+            "The labels of the rows must be whole numbers or text, and no two rows may share one, because a click "
+            "on View finds its row again by its label. Number the rows after loading the table, with "
+            "reset_index(drop=True)."
+        )
+    return problems
 
 
 def build_results(rows):
@@ -263,8 +463,8 @@ def build_results(rows):
         dash.dash_table.DataTable: The table of results.
     """
     flags = {
-        COLUMNS["anomalous"]: _mark_true(rows[COLUMNS["anomalous"]]).map({True: "yes", False: "no"}),
-        COLUMNS["n"]: _mark_true(rows[COLUMNS["n"]]).map({True: N_ICON, False: ""}),
+        COLUMNS["anomalous"]: _mark_true(_get_column(rows, "anomalous")).map({True: "yes", False: "no"}),
+        COLUMNS["n"]: _mark_true(_get_column(rows, "n")).map({True: N_ICON, False: ""}),
     }
     shown = rows.assign(view="View", id=rows.index, **flags)
     columns = [{"name": "", "id": "view"}] + [{"name": column, "id": column} for column in rows.columns]
@@ -380,14 +580,12 @@ def build_app():
     Returns:
         dash.Dash: The app.
     Raises:
-        ValueError: If rows of sumdf share a label. A click on View finds its
-            row again by that label, so it would show another row.
+        ValueError: If sumdf and COLUMNS do not fit. The message lists
+            everything that check_table found.
     """
-    if not sumdf.index.is_unique:
-        raise ValueError(
-            "Rows of the table share a label, so a click on View could show another row. "
-            "Number the rows after loading the table, with reset_index(drop=True)."
-        )
+    problems = check_table(sumdf)
+    if problems:
+        raise ValueError("The table and COLUMNS do not fit:\n- " + "\n- ".join(problems))
     app = Dash(__name__, suppress_callback_exceptions=True)
     app.layout = build_layout()
     app.callback(

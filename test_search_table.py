@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import warnings
@@ -477,6 +478,159 @@ def test_table_whose_rows_share_a_label_is_refused(monkeypatch):
     monkeypatch.setattr(search_page, "sumdf", pd.concat([table.head(3), table.head(3)]))
     with pytest.raises(ValueError, match="reset_index"):
         build_app()
+
+
+RENAMED = {"PN0": "A100", "PN1": "A250", "PN2": "B300", "PN3": "C410", "PN4": "7Z10", "PN5": "a777"}
+SPOILED = [
+    ("days in another form", ['"date": "date" is in COLUMNS', "holds '07/01/2024'.", "pandas.to_datetime"]),
+    ("days as date values", ["holds datetime.date(2024, 7, 1).", "pandas.to_datetime"]),
+    ("times of day", ['"date": "date" is in COLUMNS', "holds times of day.", "dt.normalize()"]),
+    ("time zone", ["holds dates with a time zone.", "dt.tz_localize(None)"]),
+    ("ct as numbers", ['"ct": "CT" is in COLUMNS', "holds 0.", "the column must hold text"]),
+    ("anomalous as text", ['"anomalous": "anomalous" is in COLUMNS', "holds 'no'.", "True and False"]),
+    ("n as text", ['"n": "N" is in COLUMNS', "holds 'x'.", "numbers where 0 is false"]),
+    ("labels twice", ["no two rows may share one", "reset_index(drop=True)"]),
+    ("labels as fractions", ["must be whole numbers or text", "reset_index(drop=True)"]),
+    ("column named id", ['The table has a column named "id".']),
+    ("column named view", ['The table has a column named "view".']),
+]
+
+
+def spoil_table(kind):
+    """Build the made-up table of the page with one thing that does not fit COLUMNS.
+
+    Args:
+        kind (str): What does not fit, as named in SPOILED.
+    Returns:
+        pandas.DataFrame: The table.
+    """
+    table = search_page.build_table()
+    day = table[COLUMNS["date"]]
+    changes = {
+        "days in another form": lambda: table.assign(**{COLUMNS["date"]: day.dt.strftime("%m/%d/%Y")}),
+        "days as date values": lambda: table.assign(**{COLUMNS["date"]: [one.date() for one in day]}),
+        "times of day": lambda: table.assign(**{COLUMNS["date"]: day + pd.Timedelta(hours=5)}),
+        "time zone": lambda: table.assign(**{COLUMNS["date"]: day.dt.tz_localize("UTC")}),
+        "ct as numbers": lambda: table.assign(**{COLUMNS["ct"]: np.arange(len(table))}),
+        "anomalous as text": lambda: table.assign(**{COLUMNS["anomalous"]: np.where(table["anomalous"], "yes", "no")}),
+        "n as text": lambda: table.assign(**{COLUMNS["n"]: "x"}),
+        "labels twice": lambda: pd.concat([table.head(3), table.head(3)]),
+        "labels as fractions": lambda: table.set_index(table.index + 0.5),
+        "column named id": lambda: table.assign(id=1),
+        "column named view": lambda: table.assign(view="x"),
+    }
+    return changes[kind]()
+
+
+def test_columns_keep_their_own_names_on_the_left():
+    search_page.check_names(COLUMNS)
+    search_page.check_names(dict(COLUMNS, note="an entry of the app's own"))
+    renamed = {("PN" if name == "pn" else name): column for name, column in COLUMNS.items()}
+    with pytest.raises(ValueError) as caught:
+        search_page.check_names(renamed)
+    message = str(caught.value)
+    assert 'Missing: "pn". Not one of them: "PN".' in message and '"pn": "your column"' in message
+    assert all(f'"{name}"' in message for name in search_page.NAMES)
+    swapped = {column: name for name, column in COLUMNS.items()}
+    with pytest.raises(ValueError, match='Missing: "sl", "st", "pn", "ct", "n". Not one of them: "SL", "ST", "PN"'):
+        search_page.check_names(swapped)
+    without = {name: column for name, column in COLUMNS.items() if name != "ct"}
+    with pytest.raises(ValueError, match='Missing: "ct". The name of a column'):
+        search_page.check_names(without)
+
+
+@pytest.mark.parametrize("wrong", [["date", "SL"], None, "PN", ("pn", "PN")])
+def test_columns_that_are_not_a_dictionary_are_refused(wrong):
+    with pytest.raises(ValueError, match="must be a dictionary"):
+        search_page.check_names(wrong)
+
+
+def test_file_says_which_name_on_the_left_was_changed_when_it_is_imported(tmp_path):
+    folder = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(folder, "search_table.py"), encoding="utf-8") as file:
+        source = file.read()
+    assert source.count('"pn": "PN",') == 1
+    (tmp_path / "search_table.py").write_text(source.replace('"pn": "PN",', '"PN": "PN",'), encoding="utf-8")
+    shutil.copy(os.path.join(folder, "date_calendar.py"), str(tmp_path))
+    options = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "encoding": "utf-8", "timeout": 120}
+    finished = subprocess.run([sys.executable, "-c", "import search_table"], cwd=str(tmp_path), **options)
+    assert finished.returncode != 0
+    assert 'ValueError: COLUMNS must keep these names on the left' in finished.stderr
+    assert 'Missing: "pn". Not one of them: "PN".' in finished.stderr
+
+
+def test_tables_in_every_form_that_the_search_takes_fit_columns():
+    for kind in ["dates and categories", "dates and text", "text"]:
+        assert search_page.check_table(change_table(kind)) == []
+    for kind in ["text", "dates and categories"]:
+        assert search_page.check_table(build_table(kind)) == []
+
+
+@pytest.mark.parametrize("kind, parts", SPOILED)
+def test_check_says_in_one_line_what_does_not_fit_and_how_to_change_it(kind, parts):
+    problems = search_page.check_table(spoil_table(kind))
+    assert len(problems) == 1
+    assert all(part in problems[0] for part in parts)
+
+
+def test_check_names_each_entry_whose_column_the_table_does_not_have(monkeypatch):
+    table = search_page.build_table().rename(columns={"ST": "Station"}).drop(columns=["CT"])
+    monkeypatch.setitem(COLUMNS, "st", "station ")
+    assert search_page.check_table(table) == [
+        '"st": "station " is in COLUMNS, but the table has no column named "station ". Did you mean "Station"?',
+        '"ct": "CT" is in COLUMNS, but the table has no column named "CT".',
+        'The table has these columns: "date", "PN", "Station", "SL", "anomalous", "N", "value".',
+    ]
+
+
+def test_check_refuses_two_columns_of_one_name_and_what_is_not_a_table():
+    table = search_page.build_table()
+    doubled = pd.concat([table, table[["value"]]], axis=1)
+    assert search_page.check_table(doubled)[0] == 'The table has more than one column named "value".'
+    assert search_page.check_table({"date": []}) == ["The table must be a pandas.DataFrame, and it is a dict."]
+
+
+def test_page_does_not_start_with_a_table_that_does_not_fit_and_lists_everything(monkeypatch):
+    table = search_page.build_table()
+    spoiled = pd.concat([table.head(3), table.head(3)]).assign(**{COLUMNS["anomalous"]: "yes"})
+    monkeypatch.setattr(search_page, "sumdf", spoiled)
+    with pytest.raises(ValueError) as caught:
+        build_app()
+    lines = str(caught.value).split("\n")
+    assert lines[0] == "The table and COLUMNS do not fit:" and len(lines) == 3
+    assert lines[1].startswith('- "anomalous": "anomalous" is in COLUMNS, and that column holds \'yes\'.')
+    assert lines[2].startswith("- The labels of the rows") and "reset_index(drop=True)" in lines[2]
+
+
+def test_search_names_the_entry_of_columns_whose_column_is_missing():
+    table = search_page.build_table().drop(columns=[COLUMNS["ct"]])
+    with pytest.raises(KeyError) as caught:
+        search_table(table, ct="A")
+    assert caught.value.args[0].startswith('"ct": "CT" is in COLUMNS, but the table has no column named "CT".')
+    assert search_table(table, pn=["PN1"])[1] == 1392
+
+
+@pytest.mark.parametrize("kind", ["text", "categories"])
+def test_ct_can_be_read_from_the_column_of_pn(kind, monkeypatch):
+    monkeypatch.setitem(COLUMNS, "ct", COLUMNS["pn"])
+    table = search_page.build_table()
+    assert list(table.columns) == ["date", "PN", "ST", "SL", "anomalous", "N", "value"]
+    assert sorted(table["PN"].unique()) == [f"PN{number}" for number in range(6)]
+    table["PN"] = table["PN"].astype(str).map(RENAMED)
+    if kind == "categories":
+        table["PN"] = table["PN"].astype("category")
+    assert search_page.check_table(table) == []
+    for letter, count in [("A", 2784), ("B", 1392), ("C", 1392), ("7", 1392), ("a", 1392), ("Z", 0)]:
+        rows, found = search_table(table, ct=letter, max_rows=None)
+        assert list(rows.index) == list(table.index[table["PN"].astype(str).str[0] == letter])
+        assert found == count
+    assert search_table(table, ct="A", pn=["A250", "B300"])[1] == 1392
+    monkeypatch.setattr(search_page, "sumdf", table)
+    app = build_app()
+    choices = [option["value"] for option in find_component(app.layout, f"{APP_NAME}-CT").options]
+    assert choices == ["7", "A", "B", "C", "a"]
+    heading, results = run_search(app, WEEK, CT="C", PN=["C410", "A100"])
+    assert heading == "84 rows" and {row["PN"] for row in results["data"]} == {"C410"}
 
 
 def test_importing_the_file_builds_no_app_and_adds_no_callback_to_another_app():
