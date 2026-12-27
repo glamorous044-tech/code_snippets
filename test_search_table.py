@@ -606,8 +606,49 @@ def test_search_names_the_entry_of_columns_whose_column_is_missing():
     table = search_page.build_table().drop(columns=[COLUMNS["ct"]])
     with pytest.raises(KeyError) as caught:
         search_table(table, ct="A")
-    assert caught.value.args[0].startswith('"ct": "CT" is in COLUMNS, but the table has no column named "CT".')
+    assert str(caught.value) == (
+        '"ct": "CT" is in COLUMNS, but the table has no column named "CT". '
+        'The table has these columns: "date", "PN", "ST", "SL", "anomalous", "N", "value".'
+    )
     assert search_table(table, pn=["PN1"])[1] == 1392
+
+
+def test_check_says_that_a_column_is_in_the_index_of_the_table():
+    table = search_page.build_table()
+    in_index = "It is in the index of the table, which holds the labels of the rows. "
+    fix = "Make it a column after loading the table, with reset_index()."
+    assert search_page.check_table(table.set_index(["date", "SL"])) == [
+        f'"date": "date" is in COLUMNS, but the table has no column named "date". {in_index}{fix}',
+        f'"sl": "SL" is in COLUMNS, but the table has no column named "SL". {in_index}{fix}',
+        'The table has these columns: "PN", "ST", "CT", "anomalous", "N", "value".',
+    ]
+    assert search_page.check_table(table.set_index(["date", "SL"]).reset_index()) == []
+
+
+def test_search_and_page_say_that_a_column_is_in_the_index_of_the_table(monkeypatch):
+    table = search_page.build_table().set_index("SL")
+    with pytest.raises(KeyError) as caught:
+        search_table(table, sl=["SL1"])
+    message = str(caught.value)
+    assert message.startswith('"sl": "SL" is in COLUMNS, but the table has no column named "SL". It is in the index')
+    assert "with reset_index(). The table has these columns: " in message
+    assert search_table(table.reset_index(), sl=["SL1"])[1] == 2784
+    monkeypatch.setattr(search_page, "sumdf", table)
+    for build in [search_page.build_layout, build_app]:
+        with pytest.raises(ValueError) as caught:
+            build()
+        lines = str(caught.value).split("\n")
+        assert lines[0] == "The table and COLUMNS do not fit:" and len(lines) == 3
+        assert lines[1].startswith('- "sl": "SL" is in COLUMNS') and lines[1].endswith("with reset_index().")
+
+
+def test_check_says_how_to_number_rows_whose_labels_have_a_name():
+    table = search_page.build_table()
+    problems = search_page.check_table(table.set_index(table["value"].rename("batch")))
+    assert len(problems) == 1 and "no two rows may share one" in problems[0]
+    assert problems[0].endswith('The index holds "batch". Make it columns and number the rows, with reset_index().')
+    several = table.set_index([table["value"].rename("batch"), table["value"].rename("run")])
+    assert 'The index holds "batch", "run".' in search_page.check_table(several)[0]
 
 
 @pytest.mark.parametrize("kind", ["text", "categories"])

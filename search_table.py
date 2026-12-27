@@ -126,12 +126,49 @@ def check_names(columns):
         )
 
 
+class ColumnError(KeyError):
+    """Error for a column that COLUMNS names and the table does not have.
+
+    It is a KeyError, and it shows its message as plain text.
+    """
+
+    def __str__(self):
+        return str(self.args[0])
+
+
 def _has_column(table, column):
     """Says whether a table has a column of a name."""
     try:
         return column in table.columns
     except TypeError:
         return False
+
+
+def _describe_missing(table, name):
+    """Says that a table has no column of the name that COLUMNS gives, and what the cause may be.
+
+    Args:
+        table (pandas.DataFrame): Table that lacks the column.
+        name (str): Name on the left of COLUMNS.
+    Returns:
+        str: One line for a message. It says so when the name is in the
+            index of the table, or when a column has nearly that name.
+    """
+    column = COLUMNS[name]
+    line = f"{_show_entry(name)} is in COLUMNS, but the table has no column named {_show_name(column)}."
+    if any(isinstance(column, type(one)) and column == one for one in table.index.names if one is not None):
+        return (
+            f"{line} It is in the index of the table, which holds the labels of the rows. "
+            "Make it a column after loading the table, with reset_index()."
+        )
+    known = {str(one).strip().lower(): one for one in table.columns}
+    close = difflib.get_close_matches(str(column).strip().lower(), list(known), n=1, cutoff=0.8)
+    return f"{line} Did you mean {_show_name(known[close[0]])}?" if close else line
+
+
+def _describe_columns(table):
+    """Lists the columns of a table for a message."""
+    return f"The table has these columns: {_join_names(table.columns)}."
 
 
 def _get_column(table, name):
@@ -143,14 +180,12 @@ def _get_column(table, name):
     Returns:
         pandas.Series: The column.
     Raises:
-        KeyError: If the table has no column of the name that COLUMNS gives.
+        ColumnError: If the table has no column of the name that COLUMNS
+            gives. It is a KeyError.
     """
     column = COLUMNS[name]
     if not _has_column(table, column):
-        raise KeyError(
-            f"{_show_entry(name)} is in COLUMNS, but the table has no column named {_show_name(column)}. "
-            "Change the name on the right. check_table lists everything that does not fit."
-        )
+        raise ColumnError(f"{_describe_missing(table, name)} {_describe_columns(table)}")
     return table[column]
 
 
@@ -262,7 +297,7 @@ def search_table(table, sl=None, st=None, ct=None, pn=None, sort=None, a_search=
     Raises:
         KeyError: If sort is not a column of the table, or if COLUMNS gives a
             name that is not a column of the table for a filter that has
-            content.
+            content. The second is a ColumnError, which says what to change.
     """
     found = table
     days = _list_values(dates)
@@ -400,21 +435,13 @@ def check_table(table):
     """
     if not isinstance(table, pd.DataFrame):
         return [f"The table must be a pandas.DataFrame, and it is a {type(table).__name__}."]
-    names = [str(column) for column in table.columns]
     problems = []
     if not table.columns.is_unique:
         repeated = sorted({str(column) for column in table.columns[table.columns.duplicated()]})
         problems.append(f"The table has more than one column named {_join_names(repeated)}.")
-    known = {name.strip().lower(): name for name in names}
-    for name in NAMES:
-        column = COLUMNS[name]
-        if not _has_column(table, column):
-            close = difflib.get_close_matches(str(column).strip().lower(), list(known), n=1, cutoff=0.8)
-            hint = f" Did you mean {_show_name(known[close[0]])}?" if close else ""
-            named = _show_name(column)
-            problems.append(f"{_show_entry(name)} is in COLUMNS, but the table has no column named {named}.{hint}")
+    problems.extend(_describe_missing(table, name) for name in NAMES if not _has_column(table, COLUMNS[name]))
     if problems:
-        return problems + [f"The table has these columns: {_join_names(names)}."]
+        return problems + [_describe_columns(table)]
 
     problems.extend(_check_days(_get_column(table, "date")))
     column = _get_column(table, "ct")
@@ -439,10 +466,13 @@ def check_table(table):
     labels = table.index
     is_plain = pd.api.types.is_integer_dtype(labels) or pd.api.types.infer_dtype(labels, skipna=False) == "string"
     if not (labels.is_unique and is_plain):
+        named = [name for name in labels.names if name is not None]
+        fix = "Number the rows after loading the table, with reset_index(drop=True)."
+        if named:
+            fix = f"The index holds {_join_names(named)}. Make it columns and number the rows, with reset_index()."
         problems.append(
             "The labels of the rows must be whole numbers or text, and no two rows may share one, because a click "
-            "on View finds its row again by its label. Number the rows after loading the table, with "
-            "reset_index(drop=True)."
+            f"on View finds its row again by its label. {fix}"
         )
     return problems
 
@@ -514,7 +544,13 @@ def build_layout():
 
     Returns:
         dash.html.Div: The page.
+    Raises:
+        ValueError: If sumdf and COLUMNS do not fit. The message lists
+            everything that check_table found.
     """
+    problems = check_table(sumdf)
+    if problems:
+        raise ValueError("The table and COLUMNS do not fit:\n- " + "\n- ".join(problems))
     filters = [build_dropdown(name, list_choices(sumdf, name.lower())) for name in ["SL", "ST", "PN"]]
     first_letters = sorted({str(value)[0] for value in list_choices(sumdf, "ct") if str(value)})
     filters.append(build_dropdown("CT", first_letters, is_multi=False))
@@ -580,12 +616,8 @@ def build_app():
     Returns:
         dash.Dash: The app.
     Raises:
-        ValueError: If sumdf and COLUMNS do not fit. The message lists
-            everything that check_table found.
+        ValueError: If sumdf and COLUMNS do not fit, as build_layout says.
     """
-    problems = check_table(sumdf)
-    if problems:
-        raise ValueError("The table and COLUMNS do not fit:\n- " + "\n- ".join(problems))
     app = Dash(__name__, suppress_callback_exceptions=True)
     app.layout = build_layout()
     app.callback(
