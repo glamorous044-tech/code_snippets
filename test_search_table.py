@@ -1,10 +1,14 @@
 """Tests for search_table: the search, and the page that tries it."""
 
+import datetime
+import decimal
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import types
 import warnings
 
 import numpy as np
@@ -183,7 +187,7 @@ def test_unknown_sort_column_is_an_error():
 
 
 @pytest.mark.parametrize("shown, count, text", [
-    (0, 0, "0 rows"),
+    (0, 0, "No rows match this search."),
     (1, 1, "1 row"),
     (324, 324, "324 rows"),
     (5000, 135000, "Showing the first 5,000 of 135,000 rows"),
@@ -233,6 +237,7 @@ outputs = [str(callback["output"]) for callback in callbacks]
 print(json.dumps({"apps_built_by_the_import": apps_built_by_the_import, "outputs": outputs}))
 """
 RUN_SCRIPT = """
+import io
 import json
 import os
 import runpy
@@ -243,8 +248,10 @@ from dash import Dash
 sys.path.insert(0, sys.argv[1])
 ran = []
 Dash.run = lambda self, **options: ran.append({"callbacks": len(self.callback_map), "options": options})
+printed, sys.stdout = sys.stdout, io.StringIO()
 runpy.run_path(os.path.join(sys.argv[1], "search_table.py"), run_name="__main__")
-print(json.dumps(ran))
+printed, sys.stdout = sys.stdout.getvalue(), printed
+print(json.dumps({"ran": ran, "printed": printed.splitlines()}))
 """
 
 
@@ -277,14 +284,44 @@ def ask(app, output, inputs, changed, states=()):
     return app.server.test_client().post("/_dash-update-component", json=request)
 
 
-def run_search(app, dates, **chosen):
-    """Press Search with the given dates and filters, and return the heading and the table."""
+def read_text(part):
+    """Read the text that a component from an answer of the app shows."""
+    if isinstance(part, dict):
+        return read_text(part["props"].get("children"))
+    if isinstance(part, list):
+        return "".join(read_text(one) for one in part)
+    return "" if part is None else str(part)
+
+
+def show_search(app, dates, **chosen):
+    """Press Search with the given dates and filters, and read what the page then shows.
+
+    Args:
+        app (dash.Dash): App of the page.
+        dates (list of str): Dates selected in the calendar.
+        **chosen: Value of each filter that is set, by the name in FILTERS.
+    Returns:
+        dict: The "summary" as one text per filter with its style, the
+            "heading", the "note" and the "error" as text, and the "table" as
+            the properties of the DataTable. What is not shown is None.
+    """
     states = [(f"{APP_NAME}-{name}", "value", chosen.get(name)) for name in FILTERS]
     states.append((get_dates_id(APP_NAME), "data", dates))
     button = f"{APP_NAME}-search_button"
-    answer = ask(app, "search_results", [(button, "n_clicks", 1)], f"{button}.n_clicks", states).get_json()
-    heading, table = answer["response"][f"{APP_NAME}-search_results"]["children"]
-    return heading["props"]["children"], table["props"]
+    answer = ask(app, "search_results", [(button, "n_clicks", 1)], f"{button}.n_clicks", states).get_json()["response"]
+    parts = {part["props"].get("id"): part for part in answer[f"{APP_NAME}-search_results"]["children"]}
+    shown = {name: read_text(parts[f"{APP_NAME}-{name}"]) if f"{APP_NAME}-{name}" in parts else None
+             for name in ["heading", "note", "error"]}
+    shown["table"] = parts[f"{APP_NAME}-table"]["props"] if f"{APP_NAME}-table" in parts else None
+    summary = answer.get(f"{APP_NAME}-searched", {}).get("children")
+    shown["summary"] = None if summary is None else [(read_text(line), line["props"].get("style")) for line in summary]
+    return shown
+
+
+def run_search(app, dates, **chosen):
+    """Press Search with the given dates and filters, and return the heading and the table."""
+    shown = show_search(app, dates, **chosen)
+    return shown["heading"], shown["table"]
 
 
 def click_cell(app, row_id, column_id, was_closed=False):
@@ -387,7 +424,10 @@ def test_anomalous_rows_are_colored_by_one_rule_for_the_whole_table():
     rules = [rule for rule in results.style_data_conditional if "filter_query" in rule["if"]]
     color = search_page.ANOMALOUS_COLOR
     assert len(results.style_data_conditional) == 2
-    assert rules == [{"if": {"filter_query": '{anomalous} = "yes"'}, "backgroundColor": color}]
+    assert rules == [{"if": {"filter_query": "{row_is_anomalous} = 1"}, "backgroundColor": color}]
+    assert search_page.ROW_FLAG == "row_is_anomalous" not in [column["id"] for column in results.columns]
+    flags = {(row["row_is_anomalous"], row[COLUMNS["anomalous"]]) for row in results.data}
+    assert flags == {(1, "yes"), (0, "no")}
 
 
 def test_search_button_shows_the_heading_and_the_table(app):
@@ -401,8 +441,9 @@ def test_search_button_shows_the_heading_and_the_table(app):
     assert heading == describe_count(len(found), len(found))
     assert [row["id"] for row in table["data"]] == list(found.index)
     assert run_search(app, None)[0] == "Showing the first 5,000 of 8,352 rows"
-    heading, table = run_search(app, ["2031-01-01"])
-    assert (heading, table["data"]) == ("0 rows", [])
+    nothing = show_search(app, ["2031-01-01"])
+    assert (nothing["heading"], nothing["table"], nothing["error"]) == ("No rows match this search.", None, None)
+    assert re.fullmatch(r"Searched 8,352 rows in \d+\.\d\d s\.", nothing["note"])
 
 
 def test_click_on_view_opens_the_window_with_that_row(app):
@@ -423,12 +464,12 @@ def test_click_on_another_column_opens_nothing(app):
 def test_close_hides_the_window_and_unselects_the_cell(app):
     answer = click_cell(app, 300, "view", was_closed=True).get_json()["response"]
     assert answer[f"{APP_NAME}-window"]["style"] == search_page.HIDDEN
-    assert answer[f"{APP_NAME}-table"]["active_cell"] is None
+    assert answer[f"{APP_NAME}-table"] == {"active_cell": None, "selected_cells": []}
 
 
 def test_every_id_of_the_page_holds_the_name_of_the_app(app):
     ids = [one.id for one in list_components(app.layout) if getattr(one, "id", None)]
-    assert len(ids) == 17 and len({json.dumps(one, sort_keys=True) for one in ids}) == 17
+    assert len(ids) == 20 and len({json.dumps(one, sort_keys=True) for one in ids}) == 20
     assert all(APP_NAME in json.dumps(one) for one in ids)
 
 
@@ -680,5 +721,142 @@ def test_importing_the_file_builds_no_app_and_adds_no_callback_to_another_app():
     assert len(found["outputs"]) == 2 and not any(APP_NAME in output for output in found["outputs"])
 
 
-def test_running_the_file_builds_the_page_and_serves_it():
-    assert run_python(RUN_SCRIPT) == [{"callbacks": 2, "options": {"debug": True}}]
+def test_running_the_file_builds_the_page_and_serves_it_once_without_debug_mode():
+    found = run_python(RUN_SCRIPT)
+    assert found["ran"] == [{"callbacks": 2, "options": {"debug": False}}]
+    assert len(found["printed"]) == 2
+    loaded = r"The table has 8,352 rows and 8 columns\. It was loaded in \d+\.\d s\."
+    assert re.fullmatch(loaded, found["printed"][0])
+    assert re.fullmatch(r"The page was built in \d+\.\d s\.", found["printed"][1])
+
+
+@pytest.mark.parametrize("dates, ranges", [
+    ([], []),
+    (["2024-10-07"], [("2024-10-07", "2024-10-07")]),
+    (["2024-10-08", "2024-10-06", "2024-10-07", "2024-10-07"], [("2024-10-06", "2024-10-08")]),
+    (["2024-10-06", "2024-10-08"], [("2024-10-06", "2024-10-06"), ("2024-10-08", "2024-10-08")]),
+    (["2023-02-28", "2023-03-01", "2024-02-28", "2024-03-01"],
+     [("2023-02-28", "2023-03-01"), ("2024-02-28", "2024-02-28"), ("2024-03-01", "2024-03-01")]),
+    (["2024-01-01", "2023-12-31", "2023-12-30", "2024-01-03"],
+     [("2023-12-30", "2024-01-01"), ("2024-01-03", "2024-01-03")]),
+])
+def test_days_that_follow_each_other_are_joined_into_ranges(dates, ranges):
+    assert search_page.list_date_ranges(dates) == ranges
+
+
+def test_dates_of_a_search_are_described_as_ranges_with_the_number_of_days():
+    describe = search_page.describe_dates
+    assert describe([]) == "any"
+    assert describe(["2024-10-07"]) == "2024-10-07 (1 day)"
+    assert describe(WEEK) == "2024-10-06 to 2024-10-12 (7 days)"
+    mixed = WEEK[:3] + ["2024-10-20", "2024-10-10"]
+    assert describe(mixed) == "2024-10-06 to 2024-10-08, 2024-10-10, 2024-10-20 (5 days)"
+    assert describe(PAGE_DAYS) == "2024-07-01 to 2024-10-24 (116 days)"
+    every_other = PAGE_DAYS[::2][:20]
+    text = describe(every_other)
+    assert text.startswith("2024-07-01, 2024-07-03, ") and text.endswith("2024-07-23 and 8 more ranges (20 days)")
+    assert text.count(",") == 11
+
+
+def test_search_is_described_with_one_entry_for_each_filter():
+    assert search_page.describe_search() == [
+        ("Dates", "any", False), ("SL", "any", False), ("ST", "any", False), ("PN", "any", False), ("CT", "any", False),
+        ("Anomalous only", "no", False), ("N only", "no", False), ("Sorted by", "nothing", False),
+    ]
+    many = [f"PN{number}" for number in range(15)]
+    described = search_page.describe_search(["SL1", "SL2"], "ST3", "A", many, "value", ["on"], [], WEEK)
+    assert described == [
+        ("Dates", "2024-10-06 to 2024-10-12 (7 days)", True), ("SL", "SL1, SL2", True), ("ST", "ST3", True),
+        ("PN", "PN0, PN1, PN2, PN3, PN4, PN5, PN6, PN7, PN8, PN9, PN10, PN11 and 3 more values", True),
+        ("CT", "starts with A", True), ("Anomalous only", "yes", True), ("N only", "no", False),
+        ("Sorted by", "value", True),
+    ]
+
+
+def test_page_has_the_search_on_the_left_and_the_summary_above_the_results_on_the_right(app):
+    split = app.layout.children[0]
+    assert split.style == search_page.SPLIT_STYLE and split.style["display"] == "flex"
+    search, display = split.children
+    assert (search.id, display.id) == (f"{APP_NAME}-search", f"{APP_NAME}-display")
+    assert (search.style, display.style) == (search_page.LEFT_STYLE, search_page.RIGHT_STYLE)
+    held = [one.id for one in list_components(search) if getattr(one, "id", None)]
+    assert get_dates_id(APP_NAME) in held and f"{APP_NAME}-search_button" in held
+    assert all(f"{APP_NAME}-{name}" in held for name in FILTERS)
+    loading = display.children
+    summary, results = loading.children
+    assert type(loading).__name__ == "Loading" and summary.id == f"{APP_NAME}-searched"
+    assert results.id == f"{APP_NAME}-search_results" and results.children is None
+    assert [read_text(line.to_plotly_json()) for line in summary.children] == [search_page.NOT_SEARCHED]
+    if "target_components" in loading.available_properties:
+        targets = {f"{APP_NAME}-searched": "children", f"{APP_NAME}-search_results": "children"}
+        assert loading.target_components == targets and loading.delay_show == 200
+
+
+def test_search_shows_what_was_searched_for_above_what_was_found(app):
+    shown = show_search(app, WEEK, PN=["PN1"], CT="A", a_search=["on"], sort="value")
+    gray = search_page.UNSET_STYLE
+    assert shown["summary"] == [
+        ("Dates: 2024-10-06 to 2024-10-12 (7 days)", None), ("SL: any", gray), ("ST: any", gray), ("PN: PN1", None),
+        ("CT: starts with A", None), ("Anomalous only: yes", None), ("N only: no", gray), ("Sorted by: value", None),
+    ]
+    found = search_table(search_page.sumdf, None, None, "A", ["PN1"], "value", True, False, WEEK)[0]
+    assert len(found) > 1 and shown["heading"] == f"{len(found)} rows"
+    assert [row["id"] for row in shown["table"]["data"]] == list(found.index)
+    assert re.fullmatch(r"Searched 8,352 rows in \d+\.\d\d s\.", shown["note"]) and shown["error"] is None
+    assert show_search(app, None)["summary"][0] == ("Dates: any", gray)
+
+
+def test_search_that_stops_with_an_error_shows_the_error_on_the_page(app, monkeypatch, capsys):
+    shown = show_search(app, WEEK, sort="no such column")
+    assert shown["heading"] == "The search stopped with an error." and shown["table"] is None
+    assert shown["error"] == "KeyError: 'no such column'"
+    assert shown["summary"][-1] == ("Sorted by: no such column", None)
+    assert "Traceback" in capsys.readouterr().err
+
+    def stop_search(*values, **options):
+        raise RuntimeError("the table is gone")
+
+    monkeypatch.setattr(search_page, "search_table", stop_search)
+    shown = show_search(app, WEEK)
+    assert shown["heading"] == "The search stopped with an error."
+    assert shown["error"] == "RuntimeError: the table is gone"
+    assert shown["summary"][0] == ("Dates: 2024-10-06 to 2024-10-12 (7 days)", None)
+    assert "RuntimeError: the table is gone" in capsys.readouterr().err
+    shown = show_search(app, ["not a day"])
+    assert shown["error"].startswith("ValueError: ") and shown["summary"] is None
+
+
+def test_rows_with_any_kind_of_value_are_listed_as_values_that_a_grid_can_show():
+    rows = pd.DataFrame({
+        "day": [datetime.date(2024, 7, 1), None],
+        "moment": pd.to_datetime(["2024-07-01 05:30:00", None]),
+        "whole": pd.array([3, None], dtype="Int64"),
+        "flag": pd.array([True, None], dtype="boolean"),
+        "amount": [decimal.Decimal("1.50"), float("inf")],
+        "parts": [["a", "b"], {"k": 1}],
+        "raw": [b"xy", np.float64("nan")],
+        "wait": pd.to_timedelta(["1 days", None]),
+        "kind": pd.Categorical(["x", None]),
+        7: [np.int64(5), np.bool_(True)],
+    })
+    listed = list_rows(rows)
+    assert listed == [
+        {"day": "2024-07-01", "moment": "2024-07-01 05:30:00", "whole": 3, "flag": True, "amount": "1.50",
+         "parts": "['a', 'b']", "raw": "b'xy'", "wait": "1 days 00:00:00", "kind": "x", "7": 5},
+        {"day": None, "moment": None, "whole": None, "flag": None, "amount": None,
+         "parts": "{'k': 1}", "raw": None, "wait": None, "kind": None, "7": True},
+    ]
+    assert [type(value) for value in listed[0].values()] == [str, str, int, bool, str, str, str, str, str, int]
+    json.dumps(listed, allow_nan=False)
+
+
+def test_fewer_rows_go_to_the_browser_when_the_table_has_many_columns(app, monkeypatch):
+    table = search_page.build_table()
+    assert search_page.limit_rows(table) == 5000
+    extra = [table[["value"]].head(3).add_prefix(f"extra {number} ") for number in range(92)]
+    wide = pd.concat([table.head(3)] + extra, axis=1)
+    assert len(wide.columns) == 100 and search_page.limit_rows(wide) == 1000
+    assert search_page.limit_rows(types.SimpleNamespace(columns=range(300000))) == 1
+    monkeypatch.setattr(search_page, "MAX_CELLS", 80)
+    heading, results = run_search(app, WEEK)
+    assert heading == "Showing the first 10 of 504 rows" and len(results["data"]) == 10

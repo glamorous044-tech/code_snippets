@@ -1,10 +1,12 @@
 """Search page for a large summary table: a fast search and a small page to try it on.
 
-Run this file and open the address that it prints. Select dates in the
-calendar, choose filters, and press Search. The rows that are anomalous are
-colored, and the rows where N is true show N_ICON in the N column. A click
-on View in a row opens a window with that row. The file needs
-date_calendar.py next to it.
+Run this file and open the address that it prints. The search is on the
+left: select dates in the calendar, choose filters, and press Search. The
+right shows what was searched for at the top, with days that follow each
+other joined into ranges, and the rows that were found below it. The rows
+that are anomalous are colored, and the rows where N is true show N_ICON in
+the N column. A click on View in a row opens a window with that row. The
+file needs date_calendar.py next to it.
 
 Two things say which table is searched, and both are near the top:
 
@@ -36,13 +38,23 @@ app's search button::
 Importing this file builds no app and adds no callback to another app. The
 page is built by build_app, which is called only when the file is run.
 
-Four things keep the page fast with a large table:
+A search that finds nothing says so in one line. A search that stops with
+an error shows the error on the page, so that it cannot be taken for a
+search that found nothing.
 
+Five things keep the page fast with a large table:
+
+- The page runs without Dash's debug mode. In debug mode Dash runs this file
+  twice, in two processes, which loads the table twice and keeps it twice.
 - search_table filters the table that was loaded once, without copying it
-  first, and skips a filter without content. The search is fastest when the
-  date column holds dates and the SL, ST, PN and CT columns are categories,
-  but it gives the same rows when they hold text.
-- At most MAX_ROWS rows of what was found go to the browser.
+  first, and skips a filter without content. It reads one column per filter
+  and builds only the rows that it returns, so a table with many columns
+  costs no more to search. The search is fastest when the date column holds
+  dates and the SL, ST, PN and CT columns are categories, but it gives the
+  same rows when they hold text.
+- At most MAX_ROWS rows of what was found go to the browser, and fewer when
+  the table has so many columns that they would hold more than MAX_CELLS
+  cells.
 - The DataTable shows PAGE_SIZE rows at a time.
 - The callback of the View link gets only the id of the row that was
   clicked, and reads that row from the table on the server. It does not ask
@@ -52,8 +64,11 @@ Every id of the page holds APP_NAME, so that no id can clash with one from
 another part of an app.
 """
 
+import datetime
 import difflib
 import re
+import time
+import traceback
 
 import numpy as np
 import pandas as pd
@@ -73,14 +88,33 @@ COLUMNS = {
     "n": "N",  # True or 1 in the rows that show the icon, which n_search keeps
 }
 NAMES = ("date", "sl", "st", "pn", "ct", "anomalous", "n")
-RESERVED = ("id", "view")
+ROW_FLAG = "row_is_anomalous"
+RESERVED = ("id", "view", ROW_FLAG)
 DAY_FORM = re.compile(r"\d{4}-\d{2}-\d{2}$")
 MAX_ROWS = 5000
+MAX_CELLS = 100000
+MAX_LISTED = 12
 PAGE_SIZE = 25
 APP_NAME = "search-example"
 ANOMALOUS_COLOR = "#f8d7da"
+ERROR_COLOR = "#b00020"
 N_ICON = "\u25cf"
+NOT_SEARCHED = "Nothing has been searched yet. Choose what to search for on the left, and press Search."
 LINK_STYLE = {"color": "#1a5fb4", "textDecoration": "underline", "cursor": "pointer"}
+SPLIT_STYLE = {"display": "flex", "gap": "24px", "alignItems": "flex-start"}
+LEFT_STYLE = {"flex": "0 0 auto"}
+RIGHT_STYLE = {"flex": "1 1 0", "minWidth": 0}
+FILTER_STYLE = {"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "6px 10px", "margin": "10px 0"}
+WIDE_STYLE = {"gridColumn": "1 / -1"}
+CHECK_STYLE = {"display": "flex", "gap": "18px", "margin": "0 0 10px"}
+BUTTON_STYLE = {"width": "100%", "padding": "8px", "fontSize": "1em"}
+HEADING_STYLE = {"margin": "14px 0 2px"}
+SUMMARY_STYLE = {
+    "display": "flex", "flexWrap": "wrap", "gap": "4px 18px", "padding": "10px 12px", "border": "1px solid #c8ccd0",
+    "background": "#f6f8fa",
+}
+UNSET_STYLE = {"color": "#8a8f98"}
+NOTE_STYLE = {"color": "#57606a", "marginBottom": "10px"}
 HIDDEN = {"display": "none"}
 SHOWN = {
     "display": "flex", "position": "fixed", "top": 0, "left": 0, "width": "100%", "height": "100%", "zIndex": 1000,
@@ -217,8 +251,10 @@ def build_table():
 check_names(COLUMNS)
 
 # The table that is searched. It is loaded once, when this file is imported, and it is only read after that.
-# It is made up here. Load the real table in its place.
+# It is made up here. Load the real table in its place. The lines around it measure how long the load takes.
+_load_start = time.perf_counter()
 sumdf = build_table()
+LOAD_SECONDS = time.perf_counter() - _load_start
 
 
 def _list_values(values):
@@ -273,11 +309,12 @@ def search_table(table, sl=None, st=None, ct=None, pn=None, sort=None, a_search=
                  max_rows=MAX_ROWS):
     """Finds the rows of the table that match every filter that has content.
 
-    The table is only read. Each filter returns a new, smaller table, so the
-    table that was loaded is never changed and needs no copy. The dates come
-    first, because they usually leave the fewest rows for the other filters
-    to go through. Only the rows that are returned are copied at the end, so
-    that changing them cannot reach the table.
+    The table is only read. Each filter reads one column, for the rows that
+    are still in, and keeps the positions of the rows that match. The dates
+    come first, because they usually leave the fewest rows for the other
+    filters to go through. A table is built only at the end, of the rows that
+    are returned, so a search copies no more than those rows, however many
+    columns the table has, and changing them cannot reach the table.
 
     Args:
         table (pandas.DataFrame): Table to search, with one row per day.
@@ -299,28 +336,36 @@ def search_table(table, sl=None, st=None, ct=None, pn=None, sort=None, a_search=
             name that is not a column of the table for a filter that has
             content. The second is a ColumnError, which says what to change.
     """
-    found = table
+    steps = []
     days = _list_values(dates)
     if days:
         if pd.api.types.is_datetime64_any_dtype(_get_column(table, "date")):
             days = pd.to_datetime(days)
-        found = found[_get_column(found, "date").isin(days)]
+        steps.append(("date", lambda column: column.isin(days)))
     for name, values in [("pn", pn), ("st", st), ("sl", sl)]:
         wanted = _list_values(values)
         if wanted:
-            found = found[_get_column(found, name).isin(wanted)]
+            steps.append((name, lambda column, wanted=wanted: column.isin(wanted)))
     if ct:
-        found = found[_mark_first_letter(_get_column(found, "ct"), ct)]
-    for name, is_wanted in [("anomalous", a_search), ("n", n_search)]:
-        if is_wanted:
-            found = found[_mark_true(_get_column(found, name))]
+        steps.append(("ct", lambda column: _mark_first_letter(column, ct)))
+    steps.extend((name, _mark_true) for name, is_wanted in [("anomalous", a_search), ("n", n_search)] if is_wanted)
 
-    count = len(found)
+    positions = None
+    for name, mark in steps:
+        column = _get_column(table, name)
+        if positions is not None:
+            column = column.iloc[positions]
+        is_kept = mark(column).fillna(False).to_numpy(dtype=bool)
+        positions = np.flatnonzero(is_kept) if positions is None else positions[is_kept]
+
+    count = len(table) if positions is None else len(positions)
     if sort:
-        found = found.sort_values(sort, kind="stable")
-    if max_rows is not None:
-        found = found.head(max_rows)
-    return found.copy(), count
+        keys = table[sort] if positions is None else table[sort].iloc[positions]
+        order = keys.reset_index(drop=True).sort_values(kind="stable").index.to_numpy()
+        positions = order if positions is None else positions[order]
+    if positions is None:
+        return (table if max_rows is None else table.iloc[:max_rows]).copy(), count
+    return table.take(positions if max_rows is None else positions[:max_rows]), count
 
 
 def describe_count(shown, count):
@@ -332,21 +377,142 @@ def describe_count(shown, count):
     Returns:
         str: Text for the heading above the results.
     """
+    if count == 0:
+        return "No rows match this search."
     if shown < count:
         return f"Showing the first {shown:,} of {count:,} rows"
     return "1 row" if count == 1 else f"{count:,} rows"
 
 
+def limit_rows(table):
+    """Says how many rows of a table may go to the browser.
+
+    Args:
+        table (pandas.DataFrame): Table that is searched.
+    Returns:
+        int: MAX_ROWS, or fewer rows when the table has so many columns that
+            MAX_ROWS rows would hold more than MAX_CELLS cells.
+    """
+    return max(1, min(MAX_ROWS, MAX_CELLS // max(1, len(table.columns))))
+
+
+def _show_value(value):
+    """Turns one value into a value that a grid can show.
+
+    Args:
+        value (object): Value of a cell.
+    Returns:
+        str, int, float, bool or None: The value when a grid can show it,
+            None when it is missing or not a finite number, and its text for
+            anything else, such as a date, a list or a decimal number.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value) if np.isfinite(value) else None
+    if isinstance(value, str):
+        return value
+    if value is None or value is pd.NaT or value is pd.NA:
+        return None
+    return str(value)
+
+
+def _show_values(column):
+    """Turns the values of a column into values that a grid can show.
+
+    Args:
+        column (pandas.Series): Column of the rows to show.
+    Returns:
+        list: One value per row. Dates are yyyy-mm-dd text, with the time of
+            day behind it when the column holds times of day.
+    """
+    if not pd.api.types.is_datetime64_any_dtype(column):
+        return [_show_value(value) for value in column]
+    filled = column.dropna()
+    has_times = bool((filled != filled.dt.normalize()).any())
+    text = column.dt.strftime("%Y-%m-%d %H:%M:%S" if has_times else "%Y-%m-%d")
+    return [None if pd.isna(value) else value for value in text]
+
+
 def list_rows(rows):
     """Lists rows as dictionaries for a grid, with dates as yyyy-mm-dd text.
+
+    Every value becomes text, a number, True, False or None, and every name
+    of a column becomes text, so that the rows can go to the browser whatever
+    the table holds.
 
     Args:
         rows (pandas.DataFrame): Rows to show.
     Returns:
         list of dict: One dictionary per row, with the column names as keys.
     """
-    dates = {column: rows[column].dt.strftime("%Y-%m-%d") for column in rows.select_dtypes("datetime").columns}
-    return rows.assign(**dates).to_dict("records")
+    names = [str(column) for column in rows.columns]
+    values = [_show_values(rows.iloc[:, position]) for position in range(len(names))]
+    return [dict(zip(names, record)) for record in zip(*values)]
+
+
+def list_date_ranges(dates):
+    """Joins the days that follow each other into ranges.
+
+    Args:
+        dates (list of str): Days as yyyy-mm-dd, in any order.
+    Returns:
+        list of tuple: The first and the last day of each range as
+            yyyy-mm-dd, in order. A day on its own is a range of one day.
+    """
+    ranges = []
+    for day in sorted({datetime.date.fromisoformat(day) for day in dates}):
+        if ranges and (day - ranges[-1][1]).days == 1:
+            ranges[-1][1] = day
+        else:
+            ranges.append([day, day])
+    return [(first.isoformat(), last.isoformat()) for first, last in ranges]
+
+
+def _join_some(parts, noun):
+    """Joins parts for a line of the summary, and cuts the list off after MAX_LISTED parts."""
+    if len(parts) <= MAX_LISTED:
+        return ", ".join(parts)
+    return f"{', '.join(parts[:MAX_LISTED])} and {len(parts) - MAX_LISTED:,} more {noun}"
+
+
+def describe_dates(dates):
+    """Describes the days of a search, as ranges where days follow each other.
+
+    Args:
+        dates (list of str): Days as yyyy-mm-dd, in any order.
+    Returns:
+        str: The ranges and the number of days, or "any" without days.
+    """
+    ranges = list_date_ranges(dates)
+    if not ranges:
+        return "any"
+    parts = [first if first == last else f"{first} to {last}" for first, last in ranges]
+    count = len(set(dates))
+    return f"{_join_some(parts, 'ranges')} ({count:,} {'day' if count == 1 else 'days'})"
+
+
+def describe_search(sl=None, st=None, ct=None, pn=None, sort=None, a_search=False, n_search=False, dates=None):
+    """Describes what a search looks for, with one entry for each filter.
+
+    The arguments are the ones of search_table.
+
+    Returns:
+        list of tuple: The name of each filter, what it is set to as text,
+            and whether it has content. A filter without content says "any".
+    """
+    days = _list_values(dates)
+    lines = [("Dates", describe_dates(days), bool(days))]
+    for label, values in [("SL", sl), ("ST", st), ("PN", pn)]:
+        wanted = [str(value) for value in _list_values(values)]
+        lines.append((label, _join_some(wanted, "values") if wanted else "any", bool(wanted)))
+    lines.append(("CT", f"starts with {ct}" if ct else "any", bool(ct)))
+    lines.append(("Anomalous only", "yes" if a_search else "no", bool(a_search)))
+    lines.append(("N only", "yes" if n_search else "no", bool(n_search)))
+    lines.append(("Sorted by", str(sort) if sort else "nothing", bool(sort)))
+    return lines
 
 
 def list_choices(table, name):
@@ -482,7 +648,9 @@ def build_results(rows):
 
     Every row gets an id, which is its label in the table that was searched,
     so that a click on View can say which row it was. The rows are colored
-    with one rule for the whole table, and not with one rule per row. The N
+    with one rule for the whole table, and not with one rule per row. The
+    rule reads ROW_FLAG, a value that every row carries and that is not
+    shown, so that it works whatever the anomalous column is called. The N
     column shows N_ICON where N is true and nothing where it is not. The icon
     is a plain character, so that it needs no icon font and no markdown. A
     row counts as anomalous, and N as true, in the way that the search does.
@@ -492,21 +660,23 @@ def build_results(rows):
     Returns:
         dash.dash_table.DataTable: The table of results.
     """
-    flags = {
-        COLUMNS["anomalous"]: _mark_true(_get_column(rows, "anomalous")).map({True: "yes", False: "no"}),
-        COLUMNS["n"]: _mark_true(_get_column(rows, "n")).map({True: N_ICON, False: ""}),
-    }
-    shown = rows.assign(view="View", id=rows.index, **flags)
-    columns = [{"name": "", "id": "view"}] + [{"name": column, "id": column} for column in rows.columns]
-    is_anomalous = "{" + COLUMNS["anomalous"] + '} = "yes"'
+    is_anomalous = _mark_true(_get_column(rows, "anomalous"))
+    has_n = _mark_true(_get_column(rows, "n"))
+    anomalous, n = str(COLUMNS["anomalous"]), str(COLUMNS["n"])
+    data = list_rows(rows)
+    for record, label, is_marked, has_icon in zip(data, rows.index, is_anomalous, has_n):
+        record[anomalous] = "yes" if is_marked else "no"
+        record[n] = N_ICON if has_icon else ""
+        record.update({"view": "View", "id": _show_value(label), ROW_FLAG: int(is_marked)})
+    columns = [{"name": "", "id": "view"}] + [{"name": str(column), "id": str(column)} for column in rows.columns]
     styles = [
-        {"if": {"filter_query": is_anomalous}, "backgroundColor": ANOMALOUS_COLOR},
+        {"if": {"filter_query": "{" + ROW_FLAG + "} = 1"}, "backgroundColor": ANOMALOUS_COLOR},
         {"if": {"column_id": "view"}, **LINK_STYLE},
     ]
-    table_id = f"{APP_NAME}-table"
-    centered = [{"if": {"column_id": COLUMNS["n"]}, "textAlign": "center"}]
-    return dash_table.DataTable(id=table_id, data=list_rows(shown), columns=columns, page_size=PAGE_SIZE,
-                                style_data_conditional=styles, style_cell_conditional=centered)
+    centered = [{"if": {"column_id": n}, "textAlign": "center"}]
+    return dash_table.DataTable(id=f"{APP_NAME}-table", data=data, columns=columns, page_size=PAGE_SIZE,
+                                style_data_conditional=styles, style_cell_conditional=centered,
+                                style_table={"overflowX": "auto"})
 
 
 def describe_row(row):
@@ -520,23 +690,80 @@ def describe_row(row):
     return [html.Div(f"{column}: {value}") for column, value in list_rows(row)[0].items()]
 
 
-def build_dropdown(name, values, is_multi=True):
+def build_dropdown(name, values, is_multi=True, label=None, style=None):
     """Builds one filter of the page.
 
     Args:
         name (str): Name of the filter, which ends its id.
         values (list of str): Values that can be chosen.
         is_multi (bool): Whether more than one value can be chosen.
+        label (str, optional): Text above the filter. It is the name when it
+            is None.
+        style (dict, optional): CSS for the filter with its label.
     Returns:
         dash.html.Div: The filter with its label.
     """
     dropdown = dcc.Dropdown(id=f"{APP_NAME}-{name}", options=[{"label": value, "value": value} for value in values],
                             multi=is_multi)
-    return html.Div([html.Label(name), dropdown], style={"width": "170px"})
+    return html.Div([html.Label(label or name), dropdown], style=style)
+
+
+def build_summary(lines):
+    """Builds what the top right of the page shows: what was searched for.
+
+    Args:
+        lines (list of tuple, optional): What describe_search returned. None
+            before the first search.
+    Returns:
+        list of dash.html.Div: One entry for each filter. A filter without
+            content is shown in gray.
+    """
+    if lines is None:
+        return [html.Div(NOT_SEARCHED, style=UNSET_STYLE)]
+    entries = []
+    for label, text, is_set in lines:
+        entries.append(html.Div([html.B(f"{label}: "), text], style=None if is_set else UNSET_STYLE))
+    return entries
+
+
+def build_loading(parts):
+    """Wraps what a search fills, so that a spinner takes its place while the search runs.
+
+    Dash 2.17 and later can keep the spinner to the search, and can wait a
+    moment before showing it, so that a fast search does not make the page
+    blink. In older versions the spinner also shows for a moment when a row
+    is opened with View, because that touches the table as well.
+
+    Args:
+        parts (list): The summary and the results.
+    Returns:
+        dash.dcc.Loading: The parts with their spinner.
+    """
+    options = {}
+    if "target_components" in dcc.Loading().available_properties:
+        targets = {f"{APP_NAME}-searched": "children", f"{APP_NAME}-search_results": "children"}
+        options = {"target_components": targets, "delay_show": 200}
+    return dcc.Loading(parts, **options)
+
+
+def build_failure(error):
+    """Builds what the results show when a search stopped with an error.
+
+    Args:
+        error (Exception): The error.
+    Returns:
+        list: A heading, the error, and where the full report is.
+    """
+    return [
+        html.H4("The search stopped with an error.", id=f"{APP_NAME}-heading",
+                style=dict(HEADING_STYLE, color=ERROR_COLOR)),
+        html.Pre(f"{type(error).__name__}: {error}", id=f"{APP_NAME}-error", style={"whiteSpace": "pre-wrap"}),
+        html.Div("The full report is in the window where the page was started.", style=NOTE_STYLE),
+    ]
 
 
 def build_layout():
-    """Builds the page: the calendar, the filters, the Search button, the results and the window for one row.
+    """Builds the page: the search on the left, and on the right what was searched for and the results.
 
     The values of the filters, the days of the calendar and the columns to
     sort by are read from sumdf. The calendar opens on the month of the last
@@ -554,22 +781,32 @@ def build_layout():
     filters = [build_dropdown(name, list_choices(sumdf, name.lower())) for name in ["SL", "ST", "PN"]]
     first_letters = sorted({str(value)[0] for value in list_choices(sumdf, "ct") if str(value)})
     filters.append(build_dropdown("CT", first_letters, is_multi=False))
-    filters.append(build_dropdown("sort", list(sumdf.columns), is_multi=False))
+    filters.append(build_dropdown("sort", list(sumdf.columns), is_multi=False, label="Sort by", style=WIDE_STYLE))
+    checks = []
     for name, label in [("a_search", "Anomalous only"), ("n_search", "N only")]:
-        filters.append(dcc.Checklist(id=f"{APP_NAME}-{name}", options=[{"label": label, "value": "on"}], value=[]))
+        checks.append(dcc.Checklist(id=f"{APP_NAME}-{name}", options=[{"label": label, "value": "on"}], value=[]))
     calendar = calendar_widget(None, None, None, None, None, list_days(sumdf), name=APP_NAME)
+    button = html.Button("Search", id=f"{APP_NAME}-search_button", style=BUTTON_STYLE)
+    parts = [calendar, html.Div(filters, style=FILTER_STYLE), html.Div(checks, style=CHECK_STYLE), button]
+    search = html.Div(parts, id=f"{APP_NAME}-search", style=LEFT_STYLE)
+    searched = html.Div(build_summary(None), id=f"{APP_NAME}-searched", style=SUMMARY_STYLE)
+    results = html.Div(id=f"{APP_NAME}-search_results")
+    display = html.Div(build_loading([searched, results]), id=f"{APP_NAME}-display", style=RIGHT_STYLE)
     window = html.Div([html.Div(id=f"{APP_NAME}-row"), html.Button("Close", id=f"{APP_NAME}-close")],
                       style={"background": "#fff", "padding": "20px", "minWidth": "260px"})
     return html.Div([
-        html.Div([calendar, html.Div(filters)], style={"display": "flex", "gap": "30px", "alignItems": "flex-start"}),
-        html.Button("Search", id=f"{APP_NAME}-search_button"),
-        html.Div(id=f"{APP_NAME}-search_results"),
+        html.Div([search, display], style=SPLIT_STYLE),
         html.Div(window, id=f"{APP_NAME}-window", style=HIDDEN),
     ])
 
 
 def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, dates):
-    """Searches the table and shows what was found. It is the callback of the Search button.
+    """Searches the table, and shows what was searched for and what was found.
+
+    It is the callback of the Search button. An error stops the search and
+    is shown where the results go, so that a search that failed cannot be
+    taken for a search that found nothing. The full report of the error is
+    printed where the page was started.
 
     Args:
         n_clicks (int): Number of clicks on the Search button.
@@ -582,10 +819,23 @@ def show_search_results(n_clicks, sl, st, ct, pn, sort, a_search, n_search, date
         n_search (list): Not empty when only rows where N is true are wanted.
         dates (list of str): Dates selected in the calendar.
     Returns:
-        list: The heading and the table of results.
+        tuple: What the top right shows, and what the results show: a
+            heading, how long the search took, and the table when rows were
+            found.
     """
-    rows, count = search_table(sumdf, sl, st, ct, pn, sort, a_search, n_search, dates)
-    return [html.H4(describe_count(len(rows), count), id=f"{APP_NAME}-heading"), build_results(rows)]
+    searched = no_update
+    start = time.perf_counter()
+    try:
+        searched = build_summary(describe_search(sl, st, ct, pn, sort, a_search, n_search, dates))
+        rows, count = search_table(sumdf, sl, st, ct, pn, sort, a_search, n_search, dates, max_rows=limit_rows(sumdf))
+        table = [build_results(rows)] if count else []
+    except Exception as error:  # Every error is shown on the page, whatever its kind.
+        traceback.print_exc()
+        return searched, build_failure(error)
+    seconds = time.perf_counter() - start
+    heading = html.H4(describe_count(len(rows), count), id=f"{APP_NAME}-heading", style=HEADING_STYLE)
+    note = html.Div(f"Searched {len(sumdf):,} rows in {seconds:.2f} s.", id=f"{APP_NAME}-note", style=NOTE_STYLE)
+    return searched, [heading, note] + table
 
 
 def show_row(active_cell, n_clicks):
@@ -593,21 +843,22 @@ def show_row(active_cell, n_clicks):
 
     It is the callback of the table of results and of the Close button. The
     cell is unselected when the window closes, so that a second click on the
-    same View opens it again.
+    same View opens it again and the cell does not stay marked.
 
     Args:
         active_cell (dict): Cell of the DataTable that was clicked, with the
             id of its row and of its column.
         n_clicks (int): Number of clicks on the Close button.
     Returns:
-        tuple: The style of the window, its contents and the cell to select.
+        tuple: The style of the window, its contents, the cell to make
+            active and the cells to select.
     """
     was_closed = callback_context.triggered[0]["prop_id"].startswith(f"{APP_NAME}-close.")
     if was_closed or not active_cell:
-        return HIDDEN, no_update, None
+        return HIDDEN, no_update, None, []
     if active_cell["column_id"] != "view":
-        return no_update, no_update, no_update
-    return SHOWN, describe_row(sumdf.loc[[active_cell["row_id"]]]), no_update
+        return no_update, no_update, no_update, no_update
+    return SHOWN, describe_row(sumdf.loc[[active_cell["row_id"]]]), no_update, no_update
 
 
 def build_app():
@@ -621,6 +872,7 @@ def build_app():
     app = Dash(__name__, suppress_callback_exceptions=True)
     app.layout = build_layout()
     app.callback(
+        Output(f"{APP_NAME}-searched", "children"),
         Output(f"{APP_NAME}-search_results", "children"),
         Input(f"{APP_NAME}-search_button", "n_clicks"),
         State(f"{APP_NAME}-SL", "value"), State(f"{APP_NAME}-ST", "value"), State(f"{APP_NAME}-CT", "value"),
@@ -632,6 +884,7 @@ def build_app():
         Output(f"{APP_NAME}-window", "style"),
         Output(f"{APP_NAME}-row", "children"),
         Output(f"{APP_NAME}-table", "active_cell"),
+        Output(f"{APP_NAME}-table", "selected_cells"),
         Input(f"{APP_NAME}-table", "active_cell"),
         Input(f"{APP_NAME}-close", "n_clicks"),
         prevent_initial_call=True,
@@ -640,4 +893,8 @@ def build_app():
 
 
 if __name__ == "__main__":
-    build_app().run(debug=True)
+    build_start = time.perf_counter()
+    page = build_app()
+    print(f"The table has {len(sumdf):,} rows and {len(sumdf.columns)} columns. It was loaded in {LOAD_SECONDS:.1f} s.")
+    print(f"The page was built in {time.perf_counter() - build_start:.1f} s.")
+    page.run(debug=False)
