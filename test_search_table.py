@@ -1,5 +1,6 @@
 """Tests for search_table: the search, and the page that tries it."""
 
+import ast
 import datetime
 import decimal
 import json
@@ -320,7 +321,7 @@ def show_search(app, dates, **chosen):
              for name in ["heading", "note", "error"]}
     shown["table"] = parts[f"{APP_NAME}-table"]["props"] if f"{APP_NAME}-table" in parts else None
     summary = answer.get(f"{APP_NAME}-searched", {}).get("children")
-    gray = search_page.UNSET_STYLE["color"]
+    gray = search_page.UNSET_COLOR
     shown["summary"] = summary and [
         (read_text(line), (line["props"].get("style") or {}).get("color") == gray) for line in summary
     ]
@@ -594,7 +595,8 @@ def test_page_reads_its_filters_its_days_and_its_sort_choices_from_the_table(kin
         "SL": ["SL0", "SL1", "SL2"], "ST": ["ST0", "ST1", "ST2", "ST3"], "PN": [f"PN{number}" for number in range(6)],
         "CT": ["A", "B", "G"], "sort": list(table.columns),
     }
-    assert calls == [((None, None, None, None, None, PAGE_DAYS), {"name": APP_NAME})]
+    options = {"name": APP_NAME, "style": search_page.CALENDAR_STYLE}
+    assert calls == [((None, None, None, None, None, PAGE_DAYS), options)]
 
 
 @pytest.mark.parametrize("kind", ["dates and text", "text"])
@@ -876,7 +878,7 @@ def test_dates_take_a_line_of_their_own_in_the_summary_and_no_range_is_broken_ov
     build, describe = search_page.build_dates, search_page.describe_dates
     none = build("Dates", describe([]), [])
     assert read_text(none) == "Dates: any"
-    assert none.style == dict(search_page.UNSET_STYLE, flex="0 0 100%")
+    assert none.style == search_page.SUMMARY_NO_DATES_STYLE == {"flex": "0 0 100%", "color": search_page.UNSET_COLOR}
     mixed = WEEK[:3] + ["2024-10-20", "2024-10-10"]
     few = build("Dates", describe(mixed), mixed)
     assert type(few).__name__ == "Div" and few.style == {"flex": "0 0 100%"}
@@ -925,7 +927,7 @@ def test_page_has_the_search_on_the_left_and_the_summary_above_the_results_on_th
     assert split.style == search_page.SPLIT_STYLE and split.style["display"] == "flex"
     search, display = split.children
     assert (search.id, display.id) == (f"{APP_NAME}-search", f"{APP_NAME}-display")
-    assert (search.style, display.style) == (search_page.LEFT_STYLE, search_page.RIGHT_STYLE)
+    assert (search.style, display.style) == (search_page.SEARCH_STYLE, search_page.DISPLAY_STYLE)
     held = [one.id for one in list_components(search) if getattr(one, "id", None)]
     assert get_dates_id(APP_NAME) in held and f"{APP_NAME}-search_button" in held
     assert all(f"{APP_NAME}-{name}" in held for name in FILTERS)
@@ -1011,3 +1013,119 @@ def test_fewer_rows_go_to_the_browser_when_the_table_has_many_columns(app, monke
     monkeypatch.setattr(search_page, "MAX_CELLS", 80)
     heading, results = run_search(app, WEEK)
     assert heading == "Showing the first 10 of 504 rows" and len(results["data"]) == 10
+
+
+STYLE_ARGUMENTS = ("style", "inputStyle", "labelStyle", "style_table", "style_header", "style_cell", "style_data")
+LOOK_ARGUMENTS = STYLE_ARGUMENTS + ("color", "size", "type")
+RULE_ARGUMENTS = ("style_data_conditional", "style_cell_conditional")
+
+
+def read_look():
+    """Read the file of the page, and the names that the look of the page defines near its top.
+
+    Returns:
+        tuple: The text of the file, the file as a tree of its code, and the
+            names that are assigned between the two comments that mark the
+            look of the page.
+    """
+    folder = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(folder, "search_table.py"), encoding="utf-8") as file:
+        source = file.read()
+    lines = source.split("\n")
+    first = next(number for number, line in enumerate(lines, 1) if line.startswith("# The look of the page."))
+    last = next(number for number, line in enumerate(lines, 1) if line.startswith("# The end of the look of the page."))
+    tree = ast.parse(source)
+    names = [target.id for node in tree.body if isinstance(node, ast.Assign) and first < node.lineno < last
+             for target in node.targets]
+    return source, tree, names
+
+
+def collect_styles(part, found):
+    """Collect every style that a component, and every component inside it, carries."""
+    if isinstance(part, (list, tuple)):
+        for one in part:
+            collect_styles(one, found)
+    if not hasattr(part, "to_plotly_json"):
+        return
+    found.extend(getattr(part, name) for name in STYLE_ARGUMENTS if isinstance(getattr(part, name, None), dict))
+    for name in RULE_ARGUMENTS:
+        found.extend(getattr(part, name, None) or [])
+    collect_styles(getattr(part, "children", None), found)
+
+
+def test_look_of_the_page_is_named_in_one_part_at_the_top_of_the_file():
+    source, tree, names = read_look()
+    assert len(names) == len(set(names)) > 50
+    assert {"RESULTS_STYLE", "NORMAL_ROW_STYLE", "ANOMALOUS_COLOR", "WINDOW_SIZE", "SEARCH_BUTTON_COLOR"} <= set(names)
+    first_function = min(node.lineno for node in tree.body if isinstance(node, ast.FunctionDef))
+    assert all(node.lineno < first_function for node in tree.body if isinstance(node, ast.Assign)
+               for target in node.targets if target.id in names)
+    elsewhere = [target.id for node in tree.body if isinstance(node, ast.Assign) for target in node.targets
+                 if target.id not in names and target.id.endswith(("_STYLE", "_COLOR", "_SIZE"))]
+    assert elsewhere == []
+
+
+def test_nothing_below_the_look_sets_a_style_a_color_or_a_size_of_its_own():
+    _, tree, names = read_look()
+
+    def is_named(value):
+        if isinstance(value, ast.IfExp):
+            return is_named(value.body) and is_named(value.orelse)
+        return isinstance(value, ast.Name) and value.id in names
+
+    def is_rule(value):
+        return (isinstance(value, ast.Call) and getattr(value.func, "id", None) == "_style_when"
+                and len(value.args) == 2 and is_named(value.args[1]))
+
+    checked, wrong = 0, []
+    for node in ast.walk(tree):
+        for keyword in getattr(node, "keywords", []) if isinstance(node, ast.Call) else []:
+            if keyword.arg in LOOK_ARGUMENTS:
+                checked += 1
+                wrong += [] if is_named(keyword.value) else [f"line {keyword.value.lineno}: {keyword.arg}"]
+            if keyword.arg in RULE_ARGUMENTS:
+                checked += 1
+                is_list_of_rules = isinstance(keyword.value, ast.List) and all(map(is_rule, keyword.value.elts))
+                wrong += [] if is_list_of_rules else [f"line {keyword.value.lineno}: {keyword.arg}"]
+    assert wrong == [] and checked > 45
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "search_table.py"), encoding="utf-8") as file:
+        assert "className" not in file.read()
+
+
+def test_every_name_of_the_look_is_used_by_the_page():
+    source, _, names = read_look()
+    unused = [name for name in names if len(re.findall(rf"\b{name}\b", source)) < 2]
+    assert unused == []
+
+
+def test_every_style_of_the_look_reaches_a_part_of_the_page(monkeypatch):
+    names = [name for name in read_look()[2] if name.endswith("_STYLE")]
+    assert len(names) > 40
+    for name in names:
+        monkeypatch.setattr(search_page, name, {"outline": name})
+    found = []
+    collect_styles(search_page.build_layout(), found)
+    for dates in [[], WEEK, PAGE_DAYS[::2]]:
+        collect_styles(search_page.build_summary(search_page.describe_search(dates=dates, pn=["PN1"]), dates), found)
+    collect_styles(search_page.show_search_results(1, None, None, None, None, None, [], [], WEEK)[1], found)
+    collect_styles(search_page.build_failure(ValueError("made up")), found)
+    collect_styles(search_page.build_window_content(search_page.sumdf.loc[300])[1], found)
+    reached = {style.get("outline") for style in found}
+    assert sorted(set(names) - reached) == []
+
+
+def test_changing_a_name_of_the_look_changes_that_part_of_the_page(monkeypatch):
+    changed = {"border": "2px dashed rgb(1, 2, 3)"}
+    styles = ["RESULTS_STYLE", "SUMMARY_STYLE", "SEARCH_STYLE", "WINDOW_BODY_STYLE", "NORMAL_ROW_STYLE"]
+    for name in styles + ["HEADING_STYLE"]:
+        monkeypatch.setattr(search_page, name, changed)
+    monkeypatch.setattr(search_page, "WINDOW_SIZE", "xl")
+    monkeypatch.setattr(search_page, "SEARCH_BUTTON_COLOR", "success")
+    layout = search_page.build_layout()
+    for part in ["search_results", "searched", "search", "row"]:
+        assert find_component(layout, f"{APP_NAME}-{part}").style == changed
+    assert find_component(layout, f"{APP_NAME}-window").size == "xl"
+    assert find_component(layout, f"{APP_NAME}-search_button").color == "success"
+    heading, _, table = search_page.show_search_results(1, None, None, None, None, None, [], [], WEEK)[1]
+    assert heading.style == changed and table.style_data == changed
+    assert table.style_data_conditional[0]["backgroundColor"] == search_page.ANOMALOUS_COLOR

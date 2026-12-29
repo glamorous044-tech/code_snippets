@@ -11,9 +11,15 @@ click on View in a row opens
 a window with that row. The file needs date_calendar.py next to it, and
 dash-bootstrap-components.
 
-The window is a standard dbc.Modal, and everything about it is in one part
-of this file, which a comment marks. There, WINDOW_SIZE and build_window say
-how the window looks, and build_window_content says what it shows for a row.
+The look of the page is in one part near the top of this file, which a
+comment marks. Every style, color and size of the page is a name there,
+such as RESULTS_STYLE for the results, and the rest of the file only uses
+those names. A style is given to its part of the page directly, so no style
+sheet is needed to change the look.
+
+The window is a standard dbc.Modal. What it shows for a row is in
+build_window_content, in the part of this file that a comment marks as the
+window.
 
 To put the page into an app that exists, place build_layout() where the page
 goes and call connect_callbacks(app) once. The app needs a Bootstrap style
@@ -108,36 +114,98 @@ MAX_ROWS = 5000
 MAX_CELLS = 100000
 MAX_LISTED = 12
 MAX_DATES_LENGTH = 130
-PAGE_SIZE = 25
 APP_NAME = "search-example"
-ANOMALOUS_COLOR = "#f8d7da"
-NORMAL_COLOR = "#d1e7dd"
-ERROR_COLOR = "#b00020"
 N_ICON = "\u25cf"
 NOT_SEARCHED = "Nothing has been searched yet. Choose what to search for on the left, and press Search."
-LINK_STYLE = {"color": "#1a5fb4", "textDecoration": "underline", "cursor": "pointer"}
-PAGE_STYLE = {"padding": "12px"}
-SPLIT_STYLE = {"display": "flex", "gap": "24px", "alignItems": "flex-start"}
-LEFT_STYLE = {"flex": "0 0 auto"}
-RIGHT_STYLE = {"flex": "1 1 0", "minWidth": 0}
-FILTER_STYLE = {"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "6px 10px", "margin": "10px 0"}
-WIDE_STYLE = {"gridColumn": "1 / -1"}
-CHECK_STYLE = {"display": "flex", "gap": "18px", "margin": "0 0 10px"}
-BUTTON_STYLE = {"width": "100%"}
-HEADING_STYLE = {"margin": "14px 0 2px"}
+
+# ----------------------------------------------------------------------------------------------------------------
+# The look of the page. Every style, color and size of the page is a name in this part of the file, and nothing
+# below it sets one. A style is the CSS of one part of the page, as a dictionary that names the CSS properties in
+# camelCase. An empty dictionary leaves its part as the style sheet of the site draws it.
+# ----------------------------------------------------------------------------------------------------------------
+# Colors.
+NORMAL_COLOR = "#d1e7dd"  # the rows that are not anomalous
+ANOMALOUS_COLOR = "#f8d7da"  # the anomalous rows
+LINK_COLOR = "#1a5fb4"  # the View link of a row
+UNSET_COLOR = "#8a8f98"  # the filters that are not set, in the summary
+NOTE_COLOR = "#57606a"  # the small line under the heading of the results
+ERROR_COLOR = "#b00020"  # the heading of a search that stopped with an error
+SUMMARY_COLOR = "#f6f8fa"  # the background of the summary
+SUMMARY_EDGE_COLOR = "#c8ccd0"  # the border of the summary
+SPINNER_COLOR = "#119DFF"  # the spinner that shows while a search runs
+SEARCH_BUTTON_COLOR = "primary"  # the Search button, as the name of a Bootstrap color
+CLOSE_BUTTON_COLOR = "primary"  # the Close button of the window, as the name of a Bootstrap color
+
+# The page and its two sides.
+PAGE_STYLE = {"padding": "12px"}  # the whole page
+SPLIT_STYLE = {"display": "flex", "gap": "24px", "alignItems": "flex-start"}  # the row that holds the two sides
+SEARCH_STYLE = {"flex": "0 0 auto"}  # the left side: the calendar, the filters and the Search button
+DISPLAY_STYLE = {"flex": "1 1 0", "minWidth": 0}  # the right side: the summary and the results
+
+# The left side.
+CALENDAR_STYLE = {}  # the calendar. Its fontSize sets its size. Its colors are COLORS in date_calendar.py.
+FILTERS_STYLE = {"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "6px 10px", "margin": "10px 0"}
+FILTER_STYLE = {}  # one filter with its label
+WIDE_FILTER_STYLE = {"gridColumn": "1 / -1"}  # a filter that takes the whole width, which is Sort by
+FILTER_LABEL_STYLE = {}  # the label of a filter
+DROPDOWN_STYLE = {}  # the dropdown of a filter
+CHECKS_STYLE = {"display": "flex", "gap": "18px", "margin": "0 0 10px"}  # the row of the two checkboxes
+CHECK_STYLE = {}  # one checkbox with its label
+CHECK_BOX_STYLE = {"marginRight": "6px"}  # the box of a checkbox
+CHECK_LABEL_STYLE = {}  # the label of a checkbox
+SEARCH_BUTTON_STYLE = {"width": "100%"}  # the Search button
+
+# The summary of the search, at the top of the right side.
+SPINNER_TYPE = "default"  # the spinner: "default", "circle", "dot", "cube" or "graph"
 SUMMARY_STYLE = {
-    "display": "flex", "flexWrap": "wrap", "gap": "4px 18px", "padding": "10px 12px", "border": "1px solid #c8ccd0",
-    "background": "#f6f8fa",
+    "display": "flex", "flexWrap": "wrap", "gap": "4px 18px", "padding": "10px 12px",
+    "border": f"1px solid {SUMMARY_EDGE_COLOR}", "background": SUMMARY_COLOR,
 }
-UNSET_STYLE = {"color": "#8a8f98"}
-DATES_STYLE = {"flex": "0 0 100%"}
-RANGE_STYLE = {"whiteSpace": "nowrap"}
-RANGES_STYLE = {
+SUMMARY_HINT_STYLE = {"color": UNSET_COLOR}  # the line that the summary shows before the first search
+SUMMARY_ENTRY_STYLE = {}  # a filter that is set
+SUMMARY_UNSET_STYLE = {"color": UNSET_COLOR}  # a filter that is not set
+SUMMARY_NAME_STYLE = {}  # the name of a filter, which is in bold
+SUMMARY_DATES_STYLE = {"flex": "0 0 100%"}  # the dates, on a line of their own
+SUMMARY_NO_DATES_STYLE = {"flex": "0 0 100%", "color": UNSET_COLOR}  # the dates when none are selected
+SUMMARY_DATES_LINE_STYLE = {"cursor": "pointer"}  # the one line that sums up many dates, and lists them on a click
+SUMMARY_RANGES_STYLE = {
     "display": "grid", "gridTemplateColumns": "repeat(auto-fill, minmax(13.5em, 1fr))", "gap": "2px 14px",
     "maxHeight": "7.5em", "overflowY": "auto", "margin": "4px 0 2px 1em",
 }
-POINTER_STYLE = {"cursor": "pointer"}
-NOTE_STYLE = {"color": "#57606a", "marginBottom": "10px"}
+SUMMARY_RANGE_STYLE = {"whiteSpace": "nowrap"}  # one range of dates
+
+# The results, under the summary.
+RESULTS_STYLE = {}  # everything under the summary: the heading, the note and the table
+HEADING_STYLE = {"margin": "14px 0 2px"}  # the heading that says how many rows were found
+NOTE_STYLE = {"color": NOTE_COLOR, "marginBottom": "10px"}  # the line that says how long the search took
+ERROR_HEADING_STYLE = {"margin": "14px 0 2px", "color": ERROR_COLOR}  # the heading of a search that failed
+ERROR_STYLE = {"whiteSpace": "pre-wrap"}  # the error itself
+ERROR_NOTE_STYLE = {"color": NOTE_COLOR, "marginBottom": "10px"}  # the line that says where the full report is
+HIDDEN_STYLE = {"display": "none"}  # the empty table that the page holds before the first search. Leave it.
+
+# The table of results.
+PAGE_SIZE = 25  # the number of rows that the table shows at a time
+TABLE_STYLE = {"overflowX": "auto"}  # the table as a whole
+TABLE_HEADER_STYLE = {}  # the cells of the header
+TABLE_CELL_STYLE = {}  # every cell, of the header and of the rows
+NORMAL_ROW_STYLE = {"backgroundColor": NORMAL_COLOR}  # the cells of a row that is not anomalous
+ANOMALOUS_ROW_STYLE = {"backgroundColor": ANOMALOUS_COLOR}  # the cells of an anomalous row
+VIEW_CELL_STYLE = {"color": LINK_COLOR, "textDecoration": "underline", "cursor": "pointer"}  # the View link
+N_CELL_STYLE = {"textAlign": "center"}  # the cells of the N column, which hold the icon
+
+# The window that a click on View opens.
+WINDOW_SIZE = "lg"  # "sm", "lg" or "xl", or None for the size between "sm" and "lg"
+WINDOW_STYLE = {}  # the window as a whole
+WINDOW_HEADER_STYLE = {}  # its header
+WINDOW_TITLE_STYLE = {}  # the title in its header
+WINDOW_BODY_STYLE = {}  # its body
+WINDOW_LINE_STYLE = {}  # one line of its body
+WINDOW_NAME_STYLE = {}  # the name of a column in a line, which is in bold
+WINDOW_FOOTER_STYLE = {}  # its footer
+CLOSE_BUTTON_STYLE = {}  # the Close button in its footer
+# ----------------------------------------------------------------------------------------------------------------
+# The end of the look of the page.
+# ----------------------------------------------------------------------------------------------------------------
 
 
 def _show_name(name):
@@ -682,15 +750,29 @@ def check_table(table):
     return problems
 
 
+def _style_when(condition, style):
+    """Gives a style of the table of results the condition under which the table uses it.
+
+    Args:
+        condition (dict): Which cells get the style, as the DataTable takes
+            it under "if".
+        style (dict): One of the styles of the look of the page.
+    Returns:
+        dict: The style with its condition.
+    """
+    return dict(style, **{"if": condition})
+
+
 def build_results(rows):
     """Builds the DataTable that shows the rows that were found.
 
     Every row gets an id, which is its label in the table that was searched,
-    so that a click on View can say which row it was. The rows are green,
-    in NORMAL_COLOR, and the anomalous rows are red, in ANOMALOUS_COLOR. The
-    red comes from one rule for the whole table, and not from one rule per
-    row. The rule reads ROW_FLAG, a value that every row carries and that is
-    not shown, so that it works whatever the anomalous column is called. The N
+    so that a click on View can say which row it was. The rows have
+    NORMAL_ROW_STYLE, which is green, and the anomalous rows have
+    ANOMALOUS_ROW_STYLE, which is red. The red comes from one rule for the
+    whole table, and not from one rule per row. The rule reads ROW_FLAG, a
+    value that every row carries and that is not shown, so that it works
+    whatever the anomalous column is called. The N
     column shows N_ICON where N is true and nothing where it is not. The icon
     is a plain character, so that it needs no icon font and no markdown. A
     row counts as anomalous, and N as true, in the way that the search does.
@@ -709,23 +791,22 @@ def build_results(rows):
         record[n] = N_ICON if has_icon else ""
         record.update({"view": "View", "id": _show_value(label), ROW_FLAG: int(is_marked)})
     columns = [{"name": "", "id": "view"}] + [{"name": str(column), "id": str(column)} for column in rows.columns]
-    styles = [
-        {"if": {"filter_query": "{" + ROW_FLAG + "} = 1"}, "backgroundColor": ANOMALOUS_COLOR},
-        {"if": {"column_id": "view"}, **LINK_STYLE},
-    ]
-    centered = [{"if": {"column_id": n}, "textAlign": "center"}]
-    return dash_table.DataTable(id=f"{APP_NAME}-table", data=data, columns=columns, page_size=PAGE_SIZE,
-                                style_data={"backgroundColor": NORMAL_COLOR}, style_data_conditional=styles,
-                                style_cell_conditional=centered, style_table={"overflowX": "auto"})
+    return dash_table.DataTable(
+        id=f"{APP_NAME}-table", data=data, columns=columns, page_size=PAGE_SIZE, style_table=TABLE_STYLE,
+        style_header=TABLE_HEADER_STYLE, style_cell=TABLE_CELL_STYLE, style_data=NORMAL_ROW_STYLE,
+        style_data_conditional=[
+            _style_when({"filter_query": "{" + ROW_FLAG + "} = 1"}, ANOMALOUS_ROW_STYLE),
+            _style_when({"column_id": "view"}, VIEW_CELL_STYLE),
+        ],
+        style_cell_conditional=[_style_when({"column_id": n}, N_CELL_STYLE)],
+    )
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# The window that a click on View opens. It is a standard dbc.Modal. Everything about it is in this part of the
-# file, down to show_row. WINDOW_SIZE and build_window say how it looks, and build_window_content says what it
-# shows for a row.
+# The window that a click on View opens. It is a standard dbc.Modal. Its look is with the look of the page, near
+# the top of the file: WINDOW_SIZE and the styles that start with WINDOW. This part holds the rest of it, down to
+# show_row: build_window_content says what the window shows for a row.
 # ----------------------------------------------------------------------------------------------------------------
-WINDOW_SIZE = "lg"
-HIDDEN = {"display": "none"}
 
 
 def build_window_content(row):
@@ -746,8 +827,8 @@ def build_window_content(row):
     names = [_show_value(row[COLUMNS[name]]) for name in ["pn", "st", "sl", "date"]]
     body = []
     for column, value in row.items():
-        shown = _show_value(value)
-        body.append(html.Div([html.B(f"{column}: "), "" if shown is None else str(shown)]))
+        shown = "" if _show_value(value) is None else str(_show_value(value))
+        body.append(html.Div([html.B(f"{column}: ", style=WINDOW_NAME_STYLE), shown], style=WINDOW_LINE_STYLE))
     return " / ".join(str(name) for name in names), body
 
 
@@ -758,17 +839,18 @@ def build_window():
     with the title and a cross that closes it, a body, and a footer with a
     Close button. It also closes with a click outside it and with the Escape
     key. The body scrolls when it is taller than the page, while the header
-    and the footer stay in view. WINDOW_SIZE is "sm", "lg" or "xl", or None
-    for the size between "sm" and "lg".
+    and the footer stay in view.
 
     Returns:
         dash_bootstrap_components.Modal: The window.
     """
-    header = dbc.ModalHeader(dbc.ModalTitle(id=f"{APP_NAME}-title"))
-    body = dbc.ModalBody(id=f"{APP_NAME}-row")
-    footer = dbc.ModalFooter(dbc.Button("Close", id=f"{APP_NAME}-close", className="ms-auto"))
+    title = dbc.ModalTitle(id=f"{APP_NAME}-title", style=WINDOW_TITLE_STYLE)
+    header = dbc.ModalHeader(title, style=WINDOW_HEADER_STYLE)
+    body = dbc.ModalBody(id=f"{APP_NAME}-row", style=WINDOW_BODY_STYLE)
+    close = dbc.Button("Close", id=f"{APP_NAME}-close", color=CLOSE_BUTTON_COLOR, style=CLOSE_BUTTON_STYLE)
+    footer = dbc.ModalFooter(close, style=WINDOW_FOOTER_STYLE)
     return dbc.Modal([header, body, footer], id=f"{APP_NAME}-window", is_open=False, size=WINDOW_SIZE,
-                     scrollable=True, centered=True)
+                     scrollable=True, centered=True, style=WINDOW_STYLE)
 
 
 def show_row(active_cell, n_clicks, is_open):
@@ -806,7 +888,7 @@ def show_row(active_cell, n_clicks, is_open):
 # ----------------------------------------------------------------------------------------------------------------
 
 
-def build_dropdown(name, values, is_multi=True, label=None, style=None):
+def build_dropdown(name, values, is_multi=True, label=None, is_wide=False):
     """Builds one filter of the page.
 
     Args:
@@ -815,13 +897,15 @@ def build_dropdown(name, values, is_multi=True, label=None, style=None):
         is_multi (bool): Whether more than one value can be chosen.
         label (str, optional): Text above the filter. It is the name when it
             is None.
-        style (dict, optional): CSS for the filter with its label.
+        is_wide (bool): Whether the filter takes the whole width of the
+            filters, with WIDE_FILTER_STYLE.
     Returns:
         dash.html.Div: The filter with its label.
     """
     dropdown = dcc.Dropdown(id=f"{APP_NAME}-{name}", options=[{"label": value, "value": value} for value in values],
-                            multi=is_multi)
-    return html.Div([html.Label(label or name), dropdown], style=style)
+                            multi=is_multi, style=DROPDOWN_STYLE)
+    text = html.Label(label or name, style=FILTER_LABEL_STYLE)
+    return html.Div([text, dropdown], style=WIDE_FILTER_STYLE if is_wide else FILTER_STYLE)
 
 
 def build_dates(label, text, dates):
@@ -840,16 +924,17 @@ def build_dates(label, text, dates):
         dash.html.Div or dash.html.Details: The entry.
     """
     parts = _show_ranges(list_date_ranges(dates))
+    name = html.B(f"{label}: ", style=SUMMARY_NAME_STYLE)
     if not parts:
-        return html.Div([html.B(f"{label}: "), text], style=dict(UNSET_STYLE, **DATES_STYLE))
-    ranges = [html.Span(part, style=RANGE_STYLE) for part in parts]
+        return html.Div([name, text], style=SUMMARY_NO_DATES_STYLE)
+    ranges = [html.Span(part, style=SUMMARY_RANGE_STYLE) for part in parts]
     if len(", ".join(parts)) > MAX_DATES_LENGTH:
-        line = html.Summary([html.B(f"{label}: "), text], style=POINTER_STYLE)
-        return html.Details([line, html.Div(ranges, style=RANGES_STYLE)], style=DATES_STYLE)
-    listed = [html.B(f"{label}: ")]
+        line = html.Summary([name, text], style=SUMMARY_DATES_LINE_STYLE)
+        return html.Details([line, html.Div(ranges, style=SUMMARY_RANGES_STYLE)], style=SUMMARY_DATES_STYLE)
+    listed = [name]
     for one in ranges:
         listed += [one, ", "]
-    return html.Div(listed[:-1] + [f" ({_count_days(dates)})"], style=DATES_STYLE)
+    return html.Div(listed[:-1] + [f" ({_count_days(dates)})"], style=SUMMARY_DATES_STYLE)
 
 
 def build_summary(lines, dates=None):
@@ -864,11 +949,12 @@ def build_summary(lines, dates=None):
             their own, and a filter without content is shown in gray.
     """
     if lines is None:
-        return [html.Div(NOT_SEARCHED, style=UNSET_STYLE)]
+        return [html.Div(NOT_SEARCHED, style=SUMMARY_HINT_STYLE)]
     label, text, _ = lines[0]
     entries = [build_dates(label, text, _list_values(dates))]
     for label, text, is_set in lines[1:]:
-        entries.append(html.Div([html.B(f"{label}: "), text], style=None if is_set else UNSET_STYLE))
+        name = html.B(f"{label}: ", style=SUMMARY_NAME_STYLE)
+        entries.append(html.Div([name, text], style=SUMMARY_ENTRY_STYLE if is_set else SUMMARY_UNSET_STYLE))
     return entries
 
 
@@ -889,7 +975,7 @@ def build_loading(parts):
     if "target_components" in dcc.Loading().available_properties:
         targets = {f"{APP_NAME}-searched": "children", f"{APP_NAME}-search_results": "children"}
         options = {"target_components": targets, "delay_show": 200}
-    return dcc.Loading(parts, **options)
+    return dcc.Loading(parts, type=SPINNER_TYPE, color=SPINNER_COLOR, **options)
 
 
 def build_failure(error):
@@ -901,10 +987,9 @@ def build_failure(error):
         list: A heading, the error, and where the full report is.
     """
     return [
-        html.H4("The search stopped with an error.", id=f"{APP_NAME}-heading",
-                style=dict(HEADING_STYLE, color=ERROR_COLOR)),
-        html.Pre(f"{type(error).__name__}: {error}", id=f"{APP_NAME}-error", style={"whiteSpace": "pre-wrap"}),
-        html.Div("The full report is in the window where the page was started.", style=NOTE_STYLE),
+        html.H4("The search stopped with an error.", id=f"{APP_NAME}-heading", style=ERROR_HEADING_STYLE),
+        html.Pre(f"{type(error).__name__}: {error}", id=f"{APP_NAME}-error", style=ERROR_STYLE),
+        html.Div("The full report is in the window where the page was started.", style=ERROR_NOTE_STYLE),
     ]
 
 
@@ -929,19 +1014,20 @@ def build_layout():
     filters = [build_dropdown(name, list_choices(sumdf, name.lower())) for name in ["SL", "ST", "PN"]]
     first_letters = sorted({str(value)[0] for value in list_choices(sumdf, "ct") if str(value)})
     filters.append(build_dropdown("CT", first_letters, is_multi=False))
-    filters.append(build_dropdown("sort", list(sumdf.columns), is_multi=False, label="Sort by", style=WIDE_STYLE))
+    filters.append(build_dropdown("sort", list(sumdf.columns), is_multi=False, label="Sort by", is_wide=True))
     checks = []
     for name, label in [("a_search", "Anomalous only"), ("n_search", "N only")]:
         checks.append(dcc.Checklist(id=f"{APP_NAME}-{name}", options=[{"label": label, "value": "on"}], value=[],
-                                    inputStyle={"marginRight": "6px"}))
-    calendar = calendar_widget(None, None, None, None, None, list_days(sumdf), name=APP_NAME)
-    button = dbc.Button("Search", id=f"{APP_NAME}-search_button", color="primary", style=BUTTON_STYLE)
-    parts = [calendar, html.Div(filters, style=FILTER_STYLE), html.Div(checks, style=CHECK_STYLE), button]
-    search = html.Div(parts, id=f"{APP_NAME}-search", style=LEFT_STYLE)
+                                    style=CHECK_STYLE, inputStyle=CHECK_BOX_STYLE, labelStyle=CHECK_LABEL_STYLE))
+    calendar = calendar_widget(None, None, None, None, None, list_days(sumdf), name=APP_NAME, style=CALENDAR_STYLE)
+    button = dbc.Button("Search", id=f"{APP_NAME}-search_button", color=SEARCH_BUTTON_COLOR,
+                        style=SEARCH_BUTTON_STYLE)
+    parts = [calendar, html.Div(filters, style=FILTERS_STYLE), html.Div(checks, style=CHECKS_STYLE), button]
+    search = html.Div(parts, id=f"{APP_NAME}-search", style=SEARCH_STYLE)
     searched = html.Div(build_summary(None), id=f"{APP_NAME}-searched", style=SUMMARY_STYLE)
-    table = html.Div(dash_table.DataTable(id=f"{APP_NAME}-table"), style=HIDDEN)
-    results = html.Div(table, id=f"{APP_NAME}-search_results")
-    display = html.Div(build_loading([searched, results]), id=f"{APP_NAME}-display", style=RIGHT_STYLE)
+    table = html.Div(dash_table.DataTable(id=f"{APP_NAME}-table"), style=HIDDEN_STYLE)
+    results = html.Div(table, id=f"{APP_NAME}-search_results", style=RESULTS_STYLE)
+    display = html.Div(build_loading([searched, results]), id=f"{APP_NAME}-display", style=DISPLAY_STYLE)
     return html.Div([html.Div([search, display], style=SPLIT_STYLE), build_window()], style=PAGE_STYLE)
 
 
