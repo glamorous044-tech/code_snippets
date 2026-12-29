@@ -442,12 +442,18 @@ def test_results_show_a_row_as_anomalous_and_n_as_true_in_the_way_that_the_searc
     assert [row["id"] for row in data if row[COLUMNS["anomalous"]] == "yes"] == kept == [0, 2]
 
 
-def test_anomalous_rows_are_colored_by_one_rule_for_the_whole_table():
+def test_rows_are_green_and_anomalous_rows_are_red_by_one_rule_for_the_whole_table():
     results = build_results(search_table(search_page.build_table(), dates=WEEK)[0])
     rules = [rule for rule in results.style_data_conditional if "filter_query" in rule["if"]]
     color = search_page.ANOMALOUS_COLOR
     assert len(results.style_data_conditional) == 2
     assert rules == [{"if": {"filter_query": "{row_is_anomalous} = 1"}, "backgroundColor": color}]
+    assert results.style_data == {"backgroundColor": search_page.NORMAL_COLOR}
+    assert not any("backgroundColor" in rule for rule in results.style_data_conditional if rule not in rules)
+    red, green, blue = (int(search_page.NORMAL_COLOR[place:place + 2], 16) for place in (1, 3, 5))
+    assert green > red and green > blue
+    red, green, blue = (int(color[place:place + 2], 16) for place in (1, 3, 5))
+    assert red > green and red > blue
     assert search_page.ROW_FLAG == "row_is_anomalous" not in [column["id"] for column in results.columns]
     flags = {(row["row_is_anomalous"], row[COLUMNS["anomalous"]]) for row in results.data}
     assert flags == {(1, "yes"), (0, "no")}

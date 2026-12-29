@@ -5,8 +5,9 @@ The search is on the left: select dates in the calendar, choose filters, and
 press Search. The right shows what was searched for at the top, with days
 that follow each other joined into ranges, and the rows that were found
 below it. A long list of ranges is summed up in one line, which lists them
-when it is clicked. The rows that are anomalous are colored, and the rows
-where N is true show N_ICON in the N column. A click on View in a row opens
+when it is clicked. The rows that are anomalous are red and the other rows
+are green, and the rows where N is true show N_ICON in the N column. A
+click on View in a row opens
 a window with that row. The file needs date_calendar.py next to it, and
 dash-bootstrap-components.
 
@@ -110,6 +111,7 @@ MAX_DATES_LENGTH = 130
 PAGE_SIZE = 25
 APP_NAME = "search-example"
 ANOMALOUS_COLOR = "#f8d7da"
+NORMAL_COLOR = "#d1e7dd"
 ERROR_COLOR = "#b00020"
 N_ICON = "\u25cf"
 NOT_SEARCHED = "Nothing has been searched yet. Choose what to search for on the left, and press Search."
@@ -684,10 +686,11 @@ def build_results(rows):
     """Builds the DataTable that shows the rows that were found.
 
     Every row gets an id, which is its label in the table that was searched,
-    so that a click on View can say which row it was. The rows are colored
-    with one rule for the whole table, and not with one rule per row. The
-    rule reads ROW_FLAG, a value that every row carries and that is not
-    shown, so that it works whatever the anomalous column is called. The N
+    so that a click on View can say which row it was. The rows are green,
+    in NORMAL_COLOR, and the anomalous rows are red, in ANOMALOUS_COLOR. The
+    red comes from one rule for the whole table, and not from one rule per
+    row. The rule reads ROW_FLAG, a value that every row carries and that is
+    not shown, so that it works whatever the anomalous column is called. The N
     column shows N_ICON where N is true and nothing where it is not. The icon
     is a plain character, so that it needs no icon font and no markdown. A
     row counts as anomalous, and N as true, in the way that the search does.
@@ -712,8 +715,8 @@ def build_results(rows):
     ]
     centered = [{"if": {"column_id": n}, "textAlign": "center"}]
     return dash_table.DataTable(id=f"{APP_NAME}-table", data=data, columns=columns, page_size=PAGE_SIZE,
-                                style_data_conditional=styles, style_cell_conditional=centered,
-                                style_table={"overflowX": "auto"})
+                                style_data={"backgroundColor": NORMAL_COLOR}, style_data_conditional=styles,
+                                style_cell_conditional=centered, style_table={"overflowX": "auto"})
 
 
 # ----------------------------------------------------------------------------------------------------------------
