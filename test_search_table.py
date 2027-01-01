@@ -1066,6 +1066,106 @@ def test_rows_with_any_kind_of_value_are_listed_as_values_that_a_grid_can_show()
     json.dumps(listed, allow_nan=False)
 
 
+def test_columns_that_are_hidden_are_left_out_of_the_table_of_results_and_do_not_go_to_the_browser(monkeypatch):
+    table = search_page.build_table()
+    rows, _ = search_table(table, dates=WEEK, sort="value")
+    assert search_page.HIDDEN_COLUMNS == []
+    every = build_results(rows).data
+    hidden = ["value", COLUMNS["st"]]
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", hidden)
+    results = build_results(rows)
+    kept = [column for column in table.columns if column not in hidden]
+    assert [column["id"] for column in results.columns] == ["view", *kept] and len(kept) == len(table.columns) - 2
+    assert results.data == [{name: value for name, value in row.items() if name not in hidden} for row in every]
+    assert [row["id"] for row in results.data] == list(rows.index) and len(rows) > 5
+
+
+def test_rows_keep_their_colors_their_ids_and_their_view_when_the_anomalous_and_the_n_columns_are_hidden(monkeypatch):
+    rows, _ = search_table(search_page.build_table(), dates=WEEK)
+    every = build_results(rows)
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", [COLUMNS["anomalous"], COLUMNS["n"]])
+    results = build_results(rows)
+    flags = [row[search_page.ROW_FLAG] for row in results.data]
+    assert flags == [int(value) for value in rows[COLUMNS["anomalous"]]] and set(flags) == {0, 1}
+    assert results.style_data_conditional == every.style_data_conditional
+    assert not any(COLUMNS["anomalous"] in row or COLUMNS["n"] in row for row in results.data)
+    assert [(row["id"], row["view"]) for row in results.data] == [(label, "View") for label in rows.index]
+
+
+@pytest.mark.parametrize("hidden, left_out", [
+    ("value", ["value"]), (("value",), ["value"]), ({"value"}, ["value"]), (["value", "value"], ["value"]),
+    (None, []), ("", []), ([], []), (["no such column"], []), (["VALUE"], []),
+])
+def test_hidden_columns_are_one_name_or_several_and_a_name_that_is_no_column_leaves_nothing_out(
+        monkeypatch, hidden, left_out):
+    table = search_page.build_table()
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", hidden)
+    assert search_page.list_shown_columns(table) == [column for column in table.columns if column not in left_out]
+
+
+@pytest.mark.parametrize("hidden", [[7], ["7"]])
+def test_column_whose_name_is_a_number_is_hidden_by_that_number_or_by_its_text(monkeypatch, hidden):
+    rows = search_page.build_table().head(3).copy()
+    rows[7] = [1, 2, 3]
+    assert "7" in [column["id"] for column in build_results(rows).columns]
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", hidden)
+    results = build_results(rows)
+    assert "7" not in [column["id"] for column in results.columns] and not any("7" in row for row in results.data)
+
+
+def test_table_with_every_column_hidden_still_has_its_rows_with_their_view(monkeypatch):
+    rows, _ = search_table(search_page.build_table(), dates=WEEK)
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", list(rows.columns))
+    results = build_results(rows)
+    assert [column["id"] for column in results.columns] == ["view"]
+    assert [row["id"] for row in results.data] == list(rows.index) and len(rows) > 5
+    assert all(set(row) == {"view", "id", search_page.ROW_FLAG} for row in results.data)
+
+
+def test_rows_without_columns_are_listed_as_one_empty_dictionary_each():
+    rows = search_page.build_table().head(4)
+    assert list_rows(rows[[]]) == [{}, {}, {}, {}]
+    assert list_rows(rows.head(0)[[]]) == []
+
+
+def test_more_rows_go_to_the_browser_when_columns_of_a_wide_table_are_hidden(monkeypatch):
+    table = search_page.build_table()
+    extra = [table[["value"]].head(3).add_prefix(f"extra {number} ") for number in range(92)]
+    wide = pd.concat([table.head(3)] + extra, axis=1)
+    assert search_page.limit_rows(wide) == 1000
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", [name for name in wide.columns if name.startswith("extra")][:80])
+    assert len(search_page.list_shown_columns(wide)) == 20 and search_page.limit_rows(wide) == 5000
+
+
+def test_page_with_a_hidden_column_still_sorts_by_it_and_shows_it_in_the_window_of_a_row(monkeypatch):
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", ["value"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        app = build_app()
+    heading, results = run_search(app, WEEK, sort="value")
+    expected = search_table(search_page.sumdf, dates=WEEK, sort="value")[0]
+    assert heading == describe_count(len(expected), len(expected)) and len(expected) > 5
+    assert "value" not in [column["id"] for column in results["columns"]]
+    assert not any("value" in row for row in results["data"])
+    assert [row["id"] for row in results["data"]] == list(expected.index)
+    assert "value" in [option["value"] for option in find_component(app.layout, f"{APP_NAME}-sort").options]
+    answer = click_cell(app, results["data"][1]["id"], "view").get_json()["response"]
+    lines = [read_text(part) for part in answer[f"{APP_NAME}-row"]["children"]]
+    assert f"value: {expected.iloc[1]['value']}" in lines and len(lines) == len(expected.columns)
+
+
+def test_hidden_name_that_is_no_column_is_said_in_a_warning_when_the_page_is_built_and_the_page_is_built(monkeypatch):
+    monkeypatch.setattr(search_page, "HIDDEN_COLUMNS", ["Value ", "no such column", COLUMNS["pn"]])
+    with pytest.warns(UserWarning) as caught:
+        layout = search_page.build_layout()
+    said = [str(one.message) for one in caught if one.category is UserWarning]
+    start = "HIDDEN_COLUMNS names "
+    end = ", and the table has no column of that name, so no column is left out for it."
+    assert said == [f'{start}"Value "{end} Did you mean "value"?', f'{start}"no such column"{end}']
+    assert said == search_page.describe_unknown_hidden_columns(search_page.sumdf)
+    assert find_component(layout, f"{APP_NAME}-search_button").id == f"{APP_NAME}-search_button"
+
+
 def test_fewer_rows_go_to_the_browser_when_the_table_has_many_columns(app, monkeypatch):
     table = search_page.build_table()
     assert search_page.limit_rows(table) == 5000

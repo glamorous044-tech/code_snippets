@@ -15,7 +15,8 @@ The look of the page is in one part near the top of this file, which a
 comment marks. Every style, color and size of the page is a name there,
 such as RESULTS_STYLE for the results, and the rest of the file only uses
 those names. A style is given to its part of the page directly, so no style
-sheet is needed to change the look.
+sheet is needed to change the look. HIDDEN_COLUMNS, in the same part, names
+the columns that the table of results leaves out.
 
 The window is a standard dbc.Modal. What it shows for a row is in
 build_window_content, in the part of this file that a comment marks as the
@@ -71,7 +72,8 @@ Five things keep the page fast with a large table:
   same rows when they hold text.
 - At most MAX_ROWS rows of what was found go to the browser, and fewer when
   the table has so many columns that they would hold more than MAX_CELLS
-  cells.
+  cells. The columns that HIDDEN_COLUMNS names do not go to the browser, and
+  they do not count.
 - The DataTable shows PAGE_SIZE rows at a time.
 - The callback of the View link gets only the id of the row that was
   clicked, and reads that row from the table on the server. It does not ask
@@ -86,6 +88,7 @@ import difflib
 import re
 import time
 import traceback
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -185,6 +188,7 @@ HIDDEN_STYLE = {"display": "none"}  # the empty table that the page holds before
 
 # The table of results.
 PAGE_SIZE = 25  # the number of rows that the table shows at a time
+HIDDEN_COLUMNS = []  # the columns that the table leaves out, by their names in the table that is searched
 TABLE_STYLE = {"overflowX": "auto"}  # the table as a whole
 TABLE_HEADER_STYLE = {}  # the cells of the header
 TABLE_CELL_STYLE = {}  # every cell, of the header and of the rows
@@ -264,6 +268,21 @@ def _has_column(table, column):
         return False
 
 
+def _find_close_column(table, column):
+    """Finds the column of a table whose name is nearly a given name.
+
+    Args:
+        table (pandas.DataFrame): Table that lacks a column of the name.
+        column (object): Name that was looked for.
+    Returns:
+        object: The name of the closest column, without regard to capital
+            letters and to spaces around it, or None when none is close.
+    """
+    known = {str(one).strip().lower(): one for one in table.columns}
+    close = difflib.get_close_matches(str(column).strip().lower(), list(known), n=1, cutoff=0.8)
+    return known[close[0]] if close else None
+
+
 def _describe_missing(table, name):
     """Says that a table has no column of the name that COLUMNS gives, and what the cause may be.
 
@@ -281,9 +300,8 @@ def _describe_missing(table, name):
             f"{line} It is in the index of the table, which holds the labels of the rows. "
             "Make it a column after loading the table, with reset_index()."
         )
-    known = {str(one).strip().lower(): one for one in table.columns}
-    close = difflib.get_close_matches(str(column).strip().lower(), list(known), n=1, cutoff=0.8)
-    return f"{line} Did you mean {_show_name(known[close[0]])}?" if close else line
+    close = _find_close_column(table, column)
+    return line if close is None else f"{line} Did you mean {_show_name(close)}?"
 
 
 def _describe_columns(table):
@@ -470,16 +488,58 @@ def describe_count(shown, count):
     return "1 row" if count == 1 else f"{count:,} rows"
 
 
+def list_shown_columns(table):
+    """Lists the columns that the table of results shows.
+
+    A column is left out when HIDDEN_COLUMNS holds its name. The names are
+    compared as text, which is how the table of results shows them, so a
+    column whose name is a number is named by that number or by its text. A
+    name that is not a column of the table leaves nothing out.
+
+    Args:
+        table (pandas.DataFrame): Table that is searched, or rows of it.
+    Returns:
+        list: The names of the columns that are shown, in their order.
+    """
+    hidden = {str(name) for name in _list_values(HIDDEN_COLUMNS)}
+    return [column for column in table.columns if str(column) not in hidden] if hidden else list(table.columns)
+
+
+def describe_unknown_hidden_columns(table):
+    """Says which names in HIDDEN_COLUMNS are not columns of a table.
+
+    Args:
+        table (pandas.DataFrame): Table that is searched.
+    Returns:
+        list of str: One line for each such name, which says that nothing is
+            left out for it, and which column may be meant. It is empty when
+            every name is a column of the table.
+    """
+    names = {str(column) for column in table.columns}
+    lines = []
+    for name in _list_values(HIDDEN_COLUMNS):
+        if str(name) not in names:
+            close = _find_close_column(table, name)
+            hint = "" if close is None else f" Did you mean {_show_name(close)}?"
+            lines.append(
+                f"HIDDEN_COLUMNS names {_show_name(name)}, and the table has no column of that name, so no column "
+                f"is left out for it.{hint}"
+            )
+    return lines
+
+
 def limit_rows(table):
     """Says how many rows of a table may go to the browser.
 
     Args:
         table (pandas.DataFrame): Table that is searched.
     Returns:
-        int: MAX_ROWS, or fewer rows when the table has so many columns that
-            MAX_ROWS rows would hold more than MAX_CELLS cells.
+        int: MAX_ROWS, or fewer rows when the table shows so many columns
+            that MAX_ROWS rows would hold more than MAX_CELLS cells. The
+            columns that are left out do not count, because they do not go to
+            the browser.
     """
-    return max(1, min(MAX_ROWS, MAX_CELLS // max(1, len(table.columns))))
+    return max(1, min(MAX_ROWS, MAX_CELLS // max(1, len(list_shown_columns(table)))))
 
 
 def _show_value(value):
@@ -536,8 +596,11 @@ def list_rows(rows):
         rows (pandas.DataFrame): Rows to show.
     Returns:
         list of dict: One dictionary per row, with the column names as keys.
+            Rows without columns give one empty dictionary each.
     """
     names = [str(column) for column in rows.columns]
+    if not names:
+        return [{} for _ in range(len(rows))]
     values = [_show_values(rows.iloc[:, position]) for position in range(len(names))]
     return [dict(zip(names, record)) for record in zip(*values)]
 
@@ -777,6 +840,11 @@ def build_results(rows):
     is a plain character, so that it needs no icon font and no markdown. A
     row counts as anomalous, and N as true, in the way that the search does.
 
+    The columns that HIDDEN_COLUMNS names are left out: the table has no
+    column for them, and their values do not go to the browser. The rows keep
+    their colors and their ids when the anomalous column is left out, because
+    neither is read from a column that is shown.
+
     Args:
         rows (pandas.DataFrame): Rows found by search_table.
     Returns:
@@ -785,12 +853,15 @@ def build_results(rows):
     is_anomalous = _mark_true(_get_column(rows, "anomalous"))
     has_n = _mark_true(_get_column(rows, "n"))
     anomalous, n = str(COLUMNS["anomalous"]), str(COLUMNS["n"])
-    data = list_rows(rows)
+    shown = list_shown_columns(rows)
+    data = list_rows(rows[shown])
     for record, label, is_marked, has_icon in zip(data, rows.index, is_anomalous, has_n):
-        record[anomalous] = "yes" if is_marked else "no"
-        record[n] = N_ICON if has_icon else ""
+        if anomalous in record:
+            record[anomalous] = "yes" if is_marked else "no"
+        if n in record:
+            record[n] = N_ICON if has_icon else ""
         record.update({"view": "View", "id": _show_value(label), ROW_FLAG: int(is_marked)})
-    columns = [{"name": "", "id": "view"}] + [{"name": str(column), "id": str(column)} for column in rows.columns]
+    columns = [{"name": "", "id": "view"}] + [{"name": str(column), "id": str(column)} for column in shown]
     return dash_table.DataTable(
         id=f"{APP_NAME}-table", data=data, columns=columns, page_size=PAGE_SIZE, style_table=TABLE_STYLE,
         style_header=TABLE_HEADER_STYLE, style_cell=TABLE_CELL_STYLE, style_data=NORMAL_ROW_STYLE,
@@ -1069,6 +1140,8 @@ def build_layout():
     problems = check_table(sumdf)
     if problems:
         raise ValueError("The table and COLUMNS do not fit:\n- " + "\n- ".join(problems))
+    for line in describe_unknown_hidden_columns(sumdf):
+        warnings.warn(line, stacklevel=2)
     filters = [build_dropdown(name, list_choices(sumdf, name.lower())) for name in ["SL", "ST", "PN"]]
     first_letters = sorted({str(value)[0] for value in list_choices(sumdf, "ct") if str(value)})
     filters.append(build_dropdown("CT", first_letters, is_multi=False))
