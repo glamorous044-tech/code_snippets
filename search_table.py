@@ -805,7 +805,7 @@ def build_results(rows):
 # ----------------------------------------------------------------------------------------------------------------
 # The window that a click on View opens. It is a standard dbc.Modal. Its look is with the look of the page, near
 # the top of the file: WINDOW_SIZE and the styles that start with WINDOW. This part holds the rest of it, down to
-# show_row: build_window_content says what the window shows for a row.
+# show_row: build_window_content says what the window shows for a row, and find_row finds the row that was clicked.
 # ----------------------------------------------------------------------------------------------------------------
 
 
@@ -853,6 +853,63 @@ def build_window():
                      scrollable=True, centered=True, style=WINDOW_STYLE)
 
 
+class RowError(KeyError):
+    """Error for a row whose View was clicked and that the table does not have.
+
+    It is a KeyError, and it shows its message as plain text.
+    """
+
+    def __str__(self):
+        return str(self.args[0])
+
+
+def _read_whole_number(value):
+    """Reads a whole number from a number or from its text.
+
+    A fraction is not rounded, because the number stands for the label of a
+    row, and a rounded label would be the label of another row.
+
+    Args:
+        value (object): Number, or text of a number.
+    Returns:
+        int or None: The whole number, and None when the value is not one.
+    """
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    try:
+        return int(str(value))
+    except ValueError:
+        return None
+
+
+def find_row(table, row_id):
+    """Finds the row whose View was clicked, by the id that the browser gives back.
+
+    The id of a row is its label in the table. What shows the rows may give a
+    number back as its text, or text of digits back as a number, so the id is
+    first turned into the kind that the labels of the table have. check_table
+    has made sure that they are whole numbers or text.
+
+    Args:
+        table (pandas.DataFrame): Table that was searched.
+        row_id (int or str): Id of the row, as the browser gives it back.
+    Returns:
+        pandas.Series: The row.
+    Raises:
+        RowError: If no row of the table has that label. It is a KeyError,
+            and it says what came back and what the labels are.
+    """
+    has_numbers = pd.api.types.is_integer_dtype(table.index)
+    label = _read_whole_number(row_id) if has_numbers else str(row_id)
+    if label is None or label not in table.index:
+        kind = "whole numbers" if has_numbers else "text"
+        raise RowError(
+            f"No row of the table has the label {row_id!r}, which is the id of the row whose View was clicked. "
+            f"The labels of the rows are {kind}."
+        )
+    return table.loc[label]
+
+
 def show_row(active_cell, n_clicks, is_open):
     """Opens the window for the row whose View was clicked, and unselects the cell when the window closes.
 
@@ -862,7 +919,8 @@ def show_row(active_cell, n_clicks, is_open):
     is_open. However it closes, the cell of the table is unselected, so that
     a second click on the same View opens the window again and the cell does
     not stay marked. All of this is one callback, because Dash does not
-    allow two callbacks that set each other off.
+    allow two callbacks that set each other off. The row is found by
+    find_row, whether its id comes back as a number or as text.
 
     Args:
         active_cell (dict): Cell of the DataTable that was clicked, with the
@@ -878,7 +936,7 @@ def show_row(active_cell, n_clicks, is_open):
     if was_closed:
         return False, no_update, no_update, None, []
     if f"{APP_NAME}-table.active_cell" in changed and active_cell and active_cell["column_id"] == "view":
-        title, body = build_window_content(sumdf.loc[active_cell["row_id"]])
+        title, body = build_window_content(find_row(sumdf, active_cell["row_id"]))
         return True, title, body, no_update, no_update
     return no_update, no_update, no_update, no_update, no_update
 

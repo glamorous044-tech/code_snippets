@@ -521,6 +521,69 @@ def test_window_shows_what_its_content_function_returns(app, monkeypatch):
     assert isinstance(seen[0][COLUMNS["date"]], pd.Timestamp) and seen[0][COLUMNS["anomalous"]] in (True, False)
 
 
+def build_labelled_rows(labels):
+    """Build a small table whose rows have the given labels, with the position of each row as its value."""
+    return pd.DataFrame({"value": range(len(labels))}, index=labels)
+
+
+@pytest.mark.parametrize("row_id", [345563, "345563", " 345563 ", 345563.0, np.int64(345563)])
+def test_row_with_numbered_labels_is_found_by_its_number_and_by_the_text_of_its_number(row_id):
+    table = build_labelled_rows(np.array([345560, 345563, 345570]))
+    row = search_page.find_row(table, row_id)
+    assert isinstance(row, pd.Series) and row["value"] == 1
+
+
+@pytest.mark.parametrize("row_id", ["345563", 345563, np.int64(345563)])
+def test_row_with_text_labels_is_found_by_its_text_and_by_the_number_that_its_text_shows(row_id):
+    table = build_labelled_rows(["345560", "345563", "row 7"])
+    row = search_page.find_row(table, row_id)
+    assert isinstance(row, pd.Series) and row["value"] == 1
+
+
+@pytest.mark.parametrize("row_id", [
+    345564, "345564", 1.5, "1.5", "1.0", "1e0", "row", "", None, True, 10 ** 30, [1], float("nan"), float("inf"),
+])
+def test_row_that_a_numbered_table_does_not_have_is_refused_in_plain_words_and_never_taken_for_another_row(row_id):
+    table = build_labelled_rows(np.array([0, 1, 2, 345563]))
+    with pytest.raises(search_page.RowError) as refused:
+        search_page.find_row(table, row_id)
+    assert isinstance(refused.value, KeyError)
+    assert str(refused.value) == (
+        f"No row of the table has the label {row_id!r}, which is the id of the row whose View was clicked. "
+        "The labels of the rows are whole numbers."
+    )
+
+
+@pytest.mark.parametrize("row_id", ["345564", 7, 345563.0, None])
+def test_row_that_a_table_with_text_labels_does_not_have_is_refused_in_plain_words(row_id):
+    table = build_labelled_rows(["345560", "345563", "row 7"])
+    with pytest.raises(search_page.RowError, match="The labels of the rows are text") as refused:
+        search_page.find_row(table, row_id)
+    assert repr(row_id) in str(refused.value)
+
+
+@pytest.mark.parametrize("row_id", ["300", " 300 ", 300.0])
+def test_click_on_view_opens_the_row_whether_its_id_comes_back_as_a_number_or_as_its_text(app, row_id):
+    by_number = click_cell(app, 300, "view").get_json()["response"]
+    answer = click_cell(app, row_id, "view").get_json()["response"]
+    assert answer[f"{APP_NAME}-window"] == {"is_open": True}
+    assert answer == by_number
+
+
+def test_page_opens_a_row_of_a_table_with_numbered_rows_when_the_id_comes_back_as_text(monkeypatch):
+    table = search_page.build_table()
+    table.index = np.arange(len(table)) * 7 + 345000
+    monkeypatch.setattr(search_page, "sumdf", table)
+    app = build_app()
+    ids = [row["id"] for row in run_search(app, WEEK)[1]["data"]]
+    assert len(ids) > 5 and all(type(one) is int and one in table.index for one in ids)
+    by_number = click_cell(app, ids[1], "view").get_json()["response"]
+    by_text = click_cell(app, str(ids[1]), "view").get_json()["response"]
+    assert by_text == by_number and by_text[f"{APP_NAME}-window"] == {"is_open": True}
+    lines = [read_text(part) for part in by_text[f"{APP_NAME}-row"]["children"]]
+    assert f"value: {table.loc[ids[1], 'value']}" in lines and len(lines) == len(table.columns)
+
+
 def test_click_on_another_column_opens_nothing(app):
     answer = click_cell(app, 300, COLUMNS["pn"])
     assert answer.status_code == 204 or answer.get_json()["response"] == {}
