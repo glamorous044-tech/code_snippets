@@ -35,23 +35,52 @@ def read_text(tree):
     return "" if tree is None else str(tree)
 
 
+def find_rows(tree):
+    """Find the rows under the heading of a table, in their order."""
+    return [row for body in find_parts(tree, "Tbody") for row in find_parts(body, "Tr")]
+
+
 def list_rows(tree):
-    """List the rows of a table as pairs of the text of the name and the text of the value."""
-    return [tuple(read_text(cell) for cell in row["props"]["children"]) for row in find_parts(tree, "Tr")]
+    """List the rows under the heading as pairs of the text of the name and the text of the value."""
+    return [tuple(read_text(cell) for cell in row["props"]["children"]) for row in find_rows(tree)]
+
+
+def read_headings(tree):
+    """Read the texts of the cells in the head of a table, which holds its heading."""
+    return [read_text(cell) for head in find_parts(tree, "Thead") for cell in find_parts(head, "Th")]
 
 
 def test_table_has_the_heading_and_one_row_for_each_name_in_the_given_order():
     tree = read_tree(table_widget("Summary", {"Station": "ST3", "Day": "2024-10-06", "Files": "1,204"}))
-    assert [read_text(caption) for caption in find_parts(tree, "Caption")] == ["Summary"]
+    assert read_headings(tree) == ["Summary"]
     assert list_rows(tree) == [("Station", "ST3"), ("Day", "2024-10-06"), ("Files", "1,204")]
 
 
-def test_heading_is_the_caption_and_a_name_is_the_header_of_its_row_for_a_screen_reader():
+def test_heading_is_the_first_row_of_the_table_and_not_a_caption_that_a_style_sheet_can_move_below_the_rows():
+    tree = read_tree(table_widget("Summary", {"Station": "ST3", "Day": "2024-10-06"}))
+    (table,) = find_parts(tree, "Table")
+    assert [part["type"] for part in table["props"]["children"]] == ["Thead", "Tbody"]
+    assert find_parts(tree, "Caption") == []
+    assert [row["props"]["children"]["type"] for row in find_parts(find_parts(tree, "Thead")[0], "Tr")] == ["Th"]
+    assert not any("caption" in name.lower() for name in widget_module.HEADING_STYLE)
+
+
+def test_heading_stays_above_the_rows_when_its_style_is_replaced(monkeypatch):
+    monkeypatch.setattr(widget_module, "HEADING_STYLE", {"color": "#000000"})
     tree = read_tree(table_widget("Summary", {"Station": "ST3"}))
     (table,) = find_parts(tree, "Table")
-    (row,) = find_parts(tree, "Tr")
+    assert [part["type"] for part in table["props"]["children"]] == ["Thead", "Tbody"]
+    (heading_cell,) = find_parts(find_parts(tree, "Thead")[0], "Th")
+    assert (read_text(heading_cell), heading_cell["props"]["style"]) == ("Summary", {"color": "#000000"})
+
+
+def test_heading_is_the_header_of_both_columns_and_a_name_is_the_header_of_its_row_for_a_screen_reader():
+    tree = read_tree(table_widget("Summary", {"Station": "ST3"}))
+    (heading_cell,) = find_parts(find_parts(tree, "Thead")[0], "Th")
+    assert (heading_cell["props"]["colSpan"], heading_cell["props"]["scope"]) == (2, "col")
+    assert heading_cell["props"]["style"] == widget_module.HEADING_STYLE
+    (row,) = find_rows(tree)
     name_cell, value_cell = row["props"]["children"]
-    assert table["props"]["children"][0]["type"] == "Caption"
     assert (name_cell["type"], name_cell["props"]["scope"], value_cell["type"]) == ("Th", "row", "Td")
 
 
@@ -101,27 +130,27 @@ def test_value_that_is_a_component_is_shown_as_it_is_even_when_it_holds_nothing(
 
 
 @pytest.mark.parametrize("heading", [None, ""])
-def test_table_without_a_heading_has_no_caption(heading):
+def test_table_without_a_heading_has_no_head(heading):
     tree = read_tree(table_widget(heading, {"Station": "ST3"}))
-    assert find_parts(tree, "Caption") == []
+    assert find_parts(tree, "Thead") == [] and find_parts(tree, "Caption") == []
     assert list_rows(tree) == [("Station", "ST3")]
 
 
 def test_heading_that_is_no_text_is_shown_as_its_text():
     tree = read_tree(table_widget(2024, {"Station": "ST3"}))
-    (caption,) = find_parts(tree, "Caption")
-    assert caption["props"]["children"] == "2024"
+    (heading_cell,) = find_parts(find_parts(tree, "Thead")[0], "Th")
+    assert heading_cell["props"]["children"] == "2024"
 
 
 def test_heading_that_is_a_component_is_shown_even_when_it_holds_nothing():
     tree = read_tree(table_widget(html.Img(src="/picture.png"), {"Station": "ST3"}))
-    (caption,) = find_parts(tree, "Caption")
-    assert caption["props"]["children"]["props"]["src"] == "/picture.png"
+    (heading_cell,) = find_parts(find_parts(tree, "Thead")[0], "Th")
+    assert heading_cell["props"]["children"]["props"]["src"] == "/picture.png"
 
 
 def test_every_row_but_the_first_has_a_line_above_it():
     tree = read_tree(table_widget("Summary", {"Station": "ST3", "Day": "2024-10-06", "Files": 1204}))
-    styles = [row["props"]["style"] for row in find_parts(tree, "Tr")]
+    styles = [row["props"]["style"] for row in find_rows(tree)]
     assert styles == [widget_module.FIRST_ROW_STYLE, widget_module.ROW_STYLE, widget_module.ROW_STYLE]
     assert "borderTop" in widget_module.ROW_STYLE and "borderTop" not in widget_module.FIRST_ROW_STYLE
 
@@ -129,10 +158,10 @@ def test_every_row_but_the_first_has_a_line_above_it():
 @pytest.mark.parametrize("values", [{}, [], ()])
 def test_table_without_values_says_so_in_one_line_across_both_columns(values):
     tree = read_tree(table_widget("Summary", values))
-    (row,) = find_parts(tree, "Tr")
+    (row,) = find_rows(tree)
     cell = row["props"]["children"]
     assert (cell["type"], cell["props"]["colSpan"], read_text(cell)) == ("Td", 2, EMPTY_TEXT)
-    assert [read_text(caption) for caption in find_parts(tree, "Caption")] == ["Summary"]
+    assert read_headings(tree) == ["Summary"]
 
 
 @pytest.mark.parametrize("values", [None, "Station", b"Station", 5, 2.5])
@@ -179,5 +208,5 @@ def test_table_is_sent_to_the_browser_as_part_of_the_layout_of_an_app():
 def test_example_app_shows_the_example_table_and_importing_the_file_builds_no_app():
     assert not any(isinstance(value, Dash) for value in vars(widget_module).values())
     tree = build_app().server.test_client().get("/_dash-layout").get_json()
-    assert [read_text(caption) for caption in find_parts(tree, "Caption")] == [EXAMPLE_HEADING]
+    assert read_headings(tree) == [EXAMPLE_HEADING]
     assert [name for name, _ in list_rows(tree)] == list(EXAMPLE_VALUES)

@@ -63,9 +63,9 @@ FRAME_STYLE = {  # the table as a whole. Its fontSize sets the size of the text,
     "border": LINE, "borderRadius": "6px", "background": ROW_FILL_COLOR, "fontSize": "0.875rem", "lineHeight": 1.4,
 }
 TABLE_STYLE = {"width": "100%", "margin": 0, "borderCollapse": "collapse", "borderSpacing": 0}  # the rows together
-HEADING_STYLE = {  # the heading, which is a band above the rows
-    "captionSide": "top", "padding": "8px 12px", "borderBottom": LINE, "background": HEADING_FILL_COLOR,
-    "color": HEADING_COLOR, "fontWeight": 600, "textAlign": "left",
+HEADING_STYLE = {  # the heading, which is a band above the rows. No entry is needed to keep it above them.
+    "padding": "8px 12px", "borderBottom": LINE, "background": HEADING_FILL_COLOR, "color": HEADING_COLOR,
+    "fontWeight": 600, "textAlign": "left",
 }
 FIRST_ROW_STYLE = {}  # the first row
 ROW_STYLE = {"borderTop": LINE}  # every other row, which has a line above it
@@ -140,11 +140,16 @@ def _list_pairs(values):
 def table_widget(heading, values, style=None):
     """Builds a small table with a heading and one row for each name and its value.
 
-    The heading is the caption of the table and the names are the headers of
-    their rows, so that a screen reader says what the table is and which name
-    a value belongs to. The table is put in a frame, because a table cannot
-    round its own corners around its caption. Every row but the first has a
-    line above it, so that no line doubles the border of the frame.
+    The heading is the first row of the table, in its head, and not its
+    caption. A caption is above the rows only as long as no style says
+    otherwise, and the style sheet of Bootstrap puts captions below them. A
+    row of the head is above the rows whatever the styles say. The heading is
+    the header of both columns and the names are the headers of their rows,
+    so that a screen reader says which heading and which name a value belongs
+    to. The table is put in a frame, because a table whose cells share their
+    borders cannot round its own corners. Every row but the first has a line
+    above it, so that no line doubles the line under the heading or the
+    border of the frame.
 
     Args:
         heading (str, optional): Heading of the table, which is shown as a
@@ -169,9 +174,11 @@ def table_widget(heading, values, style=None):
         rows.append(html.Tr([name_cell, value_cell], style=ROW_STYLE if rows else FIRST_ROW_STYLE))
     if not rows:
         rows = [html.Tr(html.Td(EMPTY_TEXT, colSpan=2, style=EMPTY_STYLE), style=FIRST_ROW_STYLE)]
-    has_heading = heading is not None and heading != ""
-    caption = [html.Caption(_show_value(heading), style=HEADING_STYLE)] if has_heading else []
-    table = html.Table(caption + [html.Tbody(rows)], style=TABLE_STYLE)
+    head = []
+    if heading is not None and heading != "":
+        heading_cell = html.Th(_show_value(heading), colSpan=2, scope="col", style=HEADING_STYLE)
+        head = [html.Thead(html.Tr(heading_cell))]
+    table = html.Table(head + [html.Tbody(rows)], style=TABLE_STYLE)
     return html.Div(table, style={**FRAME_STYLE, **(style or {})})
 
 
