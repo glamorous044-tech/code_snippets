@@ -1,12 +1,12 @@
-"""Small table for Dash that shows a heading and a list of names with their values.
+"""Table widget for Dash that shows a heading and a list of names with their values.
 
-Copy this file into the app, in any folder, and call build_info_table where
+Copy this file into the app, in any folder, and call table_widget where
 the table goes::
 
-    from info_table import build_info_table
+    from table_widget import table_widget
 
     values = {"Station": "ST3", "Day": "2024-10-06", "Files": 1204, "Note": None}
-    table = build_info_table("Summary", values)
+    table = table_widget("Summary", values)
 
 The values are a dictionary, or a list of (name, value) pairs when a name
 comes twice. The table has one row for each of them, in their order, with
@@ -137,7 +137,7 @@ def _list_pairs(values):
     return pairs
 
 
-def build_info_table(heading, values, style=None):
+def table_widget(heading, values, style=None):
     """Builds a small table with a heading and one row for each name and its value.
 
     The heading is the caption of the table and the names are the headers of
@@ -182,7 +182,7 @@ def build_app():
         dash.Dash: The app.
     """
     app = Dash(__name__)
-    app.layout = html.Div(build_info_table(EXAMPLE_HEADING, EXAMPLE_VALUES), style=PAGE_STYLE)
+    app.layout = html.Div(table_widget(EXAMPLE_HEADING, EXAMPLE_VALUES), style=PAGE_STYLE)
     return app
 
 
