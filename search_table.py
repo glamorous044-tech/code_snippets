@@ -24,7 +24,8 @@ window.
 
 To put the page into an app that exists, place build_layout() where the page
 goes and call connect_callbacks(app) once. The app needs a Bootstrap style
-sheet, as every page with dbc does.
+sheet, as every page with dbc does. search_table_page.py does both for an app
+that is made of pages.
 
 Two things say which table is searched, and both are near the top:
 
